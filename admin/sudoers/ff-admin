@@ -1,0 +1,20 @@
+# /etc/sudoers.d/ff-admin
+# Single source of truth for the ffadmin service user's sudo grants.
+# Installed by install.sh's install_admin_domain_wrapper AND refreshed
+# on every auto-update by update-worker.ts so new grants land without
+# the operator having to re-run install.sh --upgrade-tls.
+#
+# Validate any edit with: sudo visudo -c -f /etc/sudoers.d/ff-admin
+#
+Defaults:ffadmin !requiretty
+Defaults:ffadmin env_keep += "ADMIN_EMAIL"
+# v0.0.44 — admin-domain attach wrapper.
+ffadmin ALL=(root) NOPASSWD: /usr/local/bin/ff-admin-attach-domain
+# v0.0.44 — restart self after env change.
+ffadmin ALL=(root) NOPASSWD: /bin/systemctl restart ff-admin
+ffadmin ALL=(root) NOPASSWD: /usr/bin/systemctl restart ff-admin
+# v0.0.58 — manual "Run update now" button at /system/updates.
+ffadmin ALL=(root) NOPASSWD: /bin/systemctl start ff-admin-update.service
+ffadmin ALL=(root) NOPASSWD: /usr/bin/systemctl start ff-admin-update.service
+ffadmin ALL=(root) NOPASSWD: /bin/systemctl status ff-admin-update.service
+ffadmin ALL=(root) NOPASSWD: /usr/bin/systemctl status ff-admin-update.service
