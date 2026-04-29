@@ -1,0 +1,118 @@
+SPV SITE CONSTRUCTOR — 7-DAY EVALUATION LICENCE
+================================================
+
+Copyright (c) 2026 NexaXT and the SPV Site Constructor authors.
+All rights reserved.
+
+This licence governs your use of the software contained in this repository
+and any release tarball produced from it (collectively, the "Software").
+By downloading, installing, copying, or running the Software you agree to
+the terms below. If you do not agree, you must not use the Software.
+
+
+1. GRANT OF EVALUATION LICENCE
+
+Subject to your compliance with this licence, the copyright holder grants
+you a personal, non-exclusive, non-transferable, non-sublicensable, revocable
+licence to install and run a single instance of the Software, on hardware
+you control, solely for the purpose of internal evaluation, for a period of
+SEVEN (7) CALENDAR DAYS starting on the day you first install the Software
+(the "Trial Period").
+
+
+2. EXPIRY
+
+At the end of the Trial Period this licence terminates automatically. On
+termination you must, within twenty-four (24) hours:
+
+  (a) stop running every instance of the Software;
+  (b) uninstall the Software from every machine on which you installed it;
+  (c) destroy all copies of the Software in your possession or control,
+      including release tarballs, container images, and backups; and
+  (d) on request from the copyright holder, certify in writing that you
+      have done (a) through (c).
+
+To continue use beyond the Trial Period you must obtain a separate written
+commercial licence from the copyright holder. Continued use of the Software
+after the Trial Period without such a licence is a material breach of this
+licence and a copyright infringement.
+
+
+3. RESTRICTIONS
+
+During and after the Trial Period you must not:
+
+  (a) use the Software for production workloads, paid services, or for
+      the benefit of any third party;
+  (b) sublicense, sell, lease, rent, distribute, or publish the Software
+      or any derivative work, in whole or in part;
+  (c) reverse-engineer, decompile, or disassemble the Software except to
+      the limited extent that applicable law expressly permits despite
+      this restriction;
+  (d) remove or obscure any copyright, trademark, or proprietary notice;
+  (e) use the Software to develop a competing product;
+  (f) bypass, disable, or tamper with any licence-enforcement, telemetry,
+      or self-check mechanism in the Software.
+
+
+4. NO IMPLIED RIGHTS
+
+No rights are granted to you by implication, estoppel, or otherwise. All
+rights not expressly granted are reserved by the copyright holder. No
+trademark licence is granted by this document.
+
+
+5. DATA AND CONFIDENTIALITY
+
+You acknowledge that the Software ships with documentation that may contain
+information designated confidential by the copyright holder. You will treat
+such information with the same degree of care you use for your own
+confidential information of similar sensitivity, and will not disclose it
+to third parties.
+
+
+6. NO WARRANTY
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, ACCURACY, AND NON-INFRINGEMENT. THE
+COPYRIGHT HOLDER DOES NOT WARRANT THAT THE SOFTWARE WILL MEET YOUR
+REQUIREMENTS, OPERATE UNINTERRUPTED, OR BE ERROR-FREE.
+
+
+7. LIMITATION OF LIABILITY
+
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, IN NO EVENT WILL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL,
+CONSEQUENTIAL, PUNITIVE, OR EXEMPLARY DAMAGES, OR FOR ANY LOSS OF PROFITS,
+REVENUE, GOODWILL, OR DATA, ARISING OUT OF OR RELATED TO YOUR USE OF OR
+INABILITY TO USE THE SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH
+DAMAGES. THE COPYRIGHT HOLDER'S TOTAL CUMULATIVE LIABILITY UNDER THIS
+LICENCE WILL NOT EXCEED ONE HUNDRED UNITED STATES DOLLARS (USD 100.00).
+
+
+8. TERMINATION FOR BREACH
+
+This licence terminates immediately on any breach by you. The copyright
+holder may also terminate this licence at any time, with or without cause,
+on written notice. The obligations in sections 2(b)-(d), 3, 4, 5, 6, 7,
+and 9 survive termination.
+
+
+9. GOVERNING LAW
+
+This licence is governed by the laws of the jurisdiction in which the
+copyright holder maintains its principal place of business, without regard
+to conflict-of-laws rules. Any dispute arising under or in connection with
+this licence will be brought exclusively in the competent courts of that
+jurisdiction.
+
+
+10. ENTIRE AGREEMENT
+
+This document is the entire agreement between you and the copyright holder
+regarding the Software. It supersedes all prior or contemporaneous
+communications, proposals, and agreements regarding its subject matter.
+
+
+--- END OF LICENCE ---
