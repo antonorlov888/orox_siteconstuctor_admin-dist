@@ -4,8 +4,8 @@ Single source of truth for the constructor's security posture. Each invariant
 names the code path(s) that enforce it. Changes that weaken any of these must
 land in the same PR that updates this document.
 
-> **Scope note (read first).** WECO is **distributable software the customer
-> self-hosts**, not a SaaS. Most TPRM checklist items that apply to
+> **Scope note (read first).** This product is **distributable software the
+> customer self-hosts**, not a SaaS. Most TPRM checklist items that apply to
 > *deployments* (DDoS protection, 24×7 NOC, customer-facing status page,
 > full-disk encryption, cyber-insurance, deployment pen-test) are the
 > **customer's** responsibility — not the vendor's. This document covers
@@ -227,13 +227,12 @@ out-of-scope. Pointers below for verification:
   v0.0.30 (`FF_TOTP_ONLY=1`). With `FF_SEALED_MODE=1` +
   `FF_TOTP_ONLY=1`, every privileged login is RFC 6238 TOTP (NIST
   800-63B AAL2). No email-OTP, no opt-out.
-- **WCAG 2.2 AA accessibility statement**: shipped at
-  `weco.nexaxt.com/pages/accessibility.html` covering EU EAA, ADA
-  Title III, EN 301 549 §9, UK Equality Act, KZ disability-access law.
+- **WCAG 2.2 AA accessibility statement**: shipped on the vendor's public
+  policy site, covering EU EAA, ADA Title III, EN 301 549 §9, UK
+  Equality Act, KZ disability-access law.
 - **Tamper-evident audit + dual-custody witness**: I-6 + I-7 above.
-- **Signed releases + SBOM**: every tag in
-  `antonorlov888/orox_siteconstuctor_admin-dist` ships a CycloneDX
-  SBOM, an SHA-256 manifest, and a minisign signature. Public key is
+- **Signed releases + SBOM**: every tag in this dist repo ships a
+  CycloneDX SBOM, an SHA-256 manifest, and a minisign signature. Public key is
   baked into `install.sh`; the installer self-checks itself before
   doing anything.
 - **Append-only host audit log**: `chattr +a` on
