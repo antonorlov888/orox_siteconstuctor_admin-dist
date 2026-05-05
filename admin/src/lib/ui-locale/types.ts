@@ -1,0 +1,79 @@
+/**
+ * UIStrings — the full shape of all translated admin-UI chrome strings.
+ *
+ * Extended additively. Every locale file (en.ts, ru.ts, …) must implement
+ * every key. TypeScript will flag missing keys at compile time.
+ */
+export interface UIStrings {
+  brand: string;
+  nav: {
+    dashboard: string;
+    hosts: string;
+    sites: string;
+    domains: string;
+    audit: string;
+    users: string;
+    twofa: string;
+    password: string;
+    license: string;
+  };
+  sidebar: {
+    signedInAs: string;
+    signOut: string;
+    language: string;
+  };
+  locales: {
+    en: string;
+    ru: string;
+  };
+  login: {
+    subtitle: string;
+    email: string;
+    password: string;
+    submit: string;
+    submitting: string;
+    tooManyAttempts: string;
+    invalidCreds: string;
+    signInCodeFailed: string;
+    postTwofaFailure: string;
+    lastLogin: string;
+    unfamiliarIp: string;
+    from: string;
+  };
+  users: {
+    title: string;
+    subtitle: string;
+    seatsInUse: string;
+    seatsUnlimited: string;
+    licenseLabel: string;
+    colEmail: string;
+    colRole: string;
+    colCreated: string;
+    colStatus: string;
+    statusActive: string;
+    statusLocked: string;
+    you: string;
+    addTitle: string;
+    capReached: string;
+    fieldEmail: string;
+    fieldPassword: string;
+    fieldConfirm: string;
+    create: string;
+    creating: string;
+    delete: string;
+    deleteConfirm: string;
+    errPasswordMin: string;
+    errPasswordMismatch: string;
+    errCreate: string;
+    errDelete: string;
+    noteCreated: string;
+    titleSelf: string;
+    titleDelete: string;
+  };
+  sites: {
+    languagesChipPrefix: string;
+    openDesignLanguages: string;
+    singleLangCallout: string;
+    addLanguage: string;
+  };
+}

@@ -1,0 +1,62 @@
+import { notFound, redirect } from 'next/navigation';
+import { prisma } from '@/lib/db';
+import { requireUserId } from '@/lib/session';
+import { getCurrentRole } from '@/lib/roles';
+import GrantsClient from './GrantsClient';
+
+export const dynamic = 'force-dynamic';
+
+interface Params {
+  id: string;
+}
+
+export default async function UserGrantsPage({ params }: { params: Promise<Params> }) {
+  const myUid = await requireUserId();
+  const myRole = await getCurrentRole(myUid);
+  if (myRole !== 'superadmin') redirect('/dashboard');
+
+  const { id } = await params;
+  const target = await prisma.user.findUnique({
+    where: { id },
+    select: { id: true, email: true, role: true },
+  });
+  if (!target) notFound();
+
+  // Hosts catalogue + active grants for this user.
+  const [hosts, hostGrants, siteGrants] = await Promise.all([
+    prisma.hostVM.findMany({
+      orderBy: { label: 'asc' },
+      select: { id: true, label: true, ip: true },
+    }),
+    prisma.userHostGrant.findMany({
+      where: { user_id: id },
+      select: { host_id: true, granted_at: true },
+    }),
+    prisma.userSiteGrant.findMany({
+      where: { user_id: id },
+      select: { host_id: true, slug: true, granted_at: true },
+    }),
+  ]);
+
+  return (
+    <>
+      <h1>Grants — {target.email}</h1>
+      <p className="dim small">
+        Role: <strong>{target.role}</strong>. Grants only have effect for <code>operator</code>-role users.
+        Admins and superadmins bypass grant checks (full access).
+      </p>
+      <GrantsClient
+        userId={target.id}
+        userEmail={target.email}
+        userRole={target.role}
+        hosts={hosts}
+        hostGrants={hostGrants.map((g) => ({ host_id: g.host_id, granted_at: g.granted_at.toISOString() }))}
+        siteGrants={siteGrants.map((g) => ({
+          host_id: g.host_id,
+          slug: g.slug,
+          granted_at: g.granted_at.toISOString(),
+        }))}
+      />
+    </>
+  );
+}
