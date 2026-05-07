@@ -1,0 +1,3 @@
+module.exports=[8028,a=>{"use strict";var b=a.i(87924),c=a.i(72131),d=a.i(50944);a.s(["default",0,function({fqdn:a}){let e=(0,d.useRouter)(),[f,g]=(0,c.useState)(!1);async function h(){if(!confirm(`Detach ${a}?`))return;g(!0);let b=await fetch(`/api/domains/${encodeURIComponent(a)}`,{method:"DELETE"});if(g(!1),!b.ok){let a=await b.text();alert(`Failed: ${a}`);return}e.refresh()}return(0,b.jsx)("button",{className:"btn small danger",onClick:h,disabled:f,children:f?"…":"Detach"})}])}];
+
+//# sourceMappingURL=src_app_%28dashboard%29_domains_DetachButton_tsx_13jtlih._.js.map

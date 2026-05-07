@@ -1,0 +1,439 @@
+generator client {
+  provider      = "prisma-client-js"
+  // debian-openssl-3.0.x is required for Ubuntu 22.04 / 24.04 hosts,
+  // which is what bootstrap.sh and install.sh target.
+  binaryTargets = ["native", "debian-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// v0.0.14 single-row table for operator-editable branding. Always exactly
+/// one row, id=1. PUT /api/settings/branding is superadmin-only and is the
+/// only way to write this. Defaults match the original un-branded product.
+model AppSettings {
+  id             Int      @id @default(1)
+  /// Shown in the sidebar header, login page title, and browser tab title.
+  product_name   String   @default("SPV Admin")
+  /// CSS colour (hex / rgb / hsl accepted). Rendered as the --accent
+  /// custom property; used by primary buttons, active-nav underline, etc.
+  primary_color  String   @default("#0b5fff")
+  /// Optional one-line tagline under the product name on the login page
+  /// (replaces the default "Sign in to manage your fleet.").
+  login_tagline  String?
+  /// v0.0.48 — operator-uploaded favicon as a data URI
+  /// (e.g. "data:image/svg+xml;base64,..."). Capped at 64KB at validation
+  /// time. Rendered in the layout's <link rel="icon"> for the admin UI;
+  /// when null, the default /favicon.svg ships from admin/public.
+  favicon_data_uri String?
+  updated_at     DateTime @updatedAt
+}
+
+/// v0.0.35 — IdP federation config. Single row (id=1). Set via the
+/// settings UI (superadmin only). Customers bring their own IdP.
+model IdpConfig {
+  id                            Int      @id @default(1)
+  /// 'off' | 'saml' | 'oidc'. Default 'off' = local-password-only.
+  mode                          String   @default("off")
+  saml_entry_point              String?
+  saml_issuer                   String?
+  saml_idp_cert                 String?
+  saml_logout_url               String?
+  saml_want_assertions_signed   Boolean  @default(true)
+  oidc_issuer_url               String?
+  oidc_client_id                String?
+  /// AES-GCM ciphertext, AAD = 'idp_config|oidc_secret'.
+  oidc_client_secret_encrypted  String?
+  oidc_redirect_uri             String?
+  /// Comma-separated email domains allowed for JIT user creation.
+  jit_allowed_domains           String?
+  /// JSON: { "<group_name_from_claim>": "superadmin" | "admin" | "operator" }
+  group_role_map                Json?
+  key_version                   Int      @default(1)
+  updated_at                    DateTime @updatedAt
+  updated_by_user_id            String?
+}
+
+model User {
+  id               String               @id @default(uuid())
+  email            String               @unique
+  password_hash    String
+  /// v0.0.35 — IdP-provided subject identifier (sub for OIDC, NameID for
+  /// SAML). Null for local accounts. Indexed for the SAML/OIDC callback's
+  /// "find or create" lookup. App-level enforces one User per subject.
+  external_idp_subject String?
+  /// 'saml' | 'oidc' | null. Records which IdP last asserted this user.
+  external_idp_mode    String?
+  /// v0.0.37 — SCIM provisioning. NULL for non-SCIM-managed accounts.
+  scim_external_id     String?
+  scim_active          Boolean              @default(true)
+  scim_last_sync_at    DateTime?
+  webauthn_credentials WebAuthnCredential[]
+  webauthn_challenges  WebAuthnChallenge[]
+  device_sessions      DeviceSession[]
+  jit_requests         JitApproval[]        @relation("JitRequester")
+  jit_approvals        JitApproval[]        @relation("JitApprover")
+  /// v0.0.14 — 'superadmin' OR 'admin' OR 'operator' (added v0.0.21, P1.11).
+  /// First user created by seed-admin is promoted to superadmin. Superadmin
+  /// manages other users + branding + grants. Admin has full access to every
+  /// host and site (back-compat). Operator has access ONLY to hosts/sites
+  /// explicitly granted via UserHostGrant / UserSiteGrant — see lib/grants.ts.
+  role             String               @default("admin")
+  /// v0.0.67 — gates whether the `admin` role respects per-user grants.
+  ///   'legacy_full' — back-compat: admin sees every host + site (P1.11
+  ///     behaviour, kept for users provisioned before this column existed).
+  ///   'strict'     — admin is gated by UserHostGrant/UserSiteGrant just
+  ///     like 'operator'. New users default to 'strict'. Superadmin always
+  ///     sees everything regardless of this column. Migration backfills
+  ///     existing rows to 'legacy_full'.
+  acl_mode         String               @default("strict")
+  // F-05: account lockout after repeated failed logins.
+  // `failed_attempts` counts consecutive failures; cleared on a successful login.
+  // `locked_until`, when set and in the future, blocks authorize().
+  failed_attempts  Int                  @default(0)
+  locked_until     DateTime?
+  created_at       DateTime             @default(now())
+  audit_events     AuditEvent[]
+  login_events     LoginEvent[]
+  twofa            TwoFactorSetting?
+  twofa_challenges TwoFactorChallenge[]
+  host_grants      UserHostGrant[]
+  site_grants      UserSiteGrant[]
+
+  @@index([external_idp_subject])
+  @@index([scim_external_id])
+}
+
+/// v0.0.37 — WebAuthn / FIDO2 credential. Auditor's #6.
+model WebAuthnCredential {
+  id              String   @id @default(uuid())
+  user_id         String
+  user            User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  /// Base64url-encoded credential ID returned by the authenticator.
+  credential_id   String   @unique
+  /// COSE-encoded public key bytes.
+  public_key      Bytes
+  /// Signature counter for replay protection (RFC 8809).
+  counter         BigInt   @default(0)
+  /// 'usb' | 'nfc' | 'ble' | 'internal' | 'hybrid' from the authenticator.
+  transports      String[] @default([])
+  device_label    String   @default("unnamed device")
+  backup_eligible Boolean  @default(false)
+  backup_state    Boolean  @default(false)
+  /// Authenticator AAGUID (helps identify the make/model of the security key).
+  aaguid          String?
+  created_at      DateTime @default(now())
+  last_used_at    DateTime?
+
+  @@index([user_id])
+}
+
+/// v0.0.37 — WebAuthn challenge buffer.
+model WebAuthnChallenge {
+  id         String   @id @default(uuid())
+  user_id    String?
+  user       User?    @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  /// 'registration' | 'authentication'.
+  kind       String
+  challenge  String
+  expires_at DateTime
+  created_at DateTime @default(now())
+
+  @@index([user_id, kind])
+  @@index([expires_at])
+}
+
+/// v0.0.37 — Device-bound session. Auditor's #8.
+/// Each NextAuth JWT issuance writes a row keyed by jti; the request
+/// guard rejects sessions whose UA hash or IP class doesn't match.
+model DeviceSession {
+  jti          String    @id
+  user_id      String
+  user         User      @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  ua_hash      String
+  ip_class     String
+  first_ip     String?
+  user_agent   String?
+  via          String    @default("password")
+  created_at   DateTime  @default(now())
+  last_seen_at DateTime  @default(now())
+  revoked_at   DateTime?
+
+  @@index([user_id])
+  @@index([revoked_at])
+}
+
+/// v0.0.38 — JIT 4-eyes approval. Auditor's #36.
+model JitApproval {
+  id            String    @id @default(uuid())
+  requested_by  String
+  requester     User      @relation("JitRequester", fields: [requested_by], references: [id], onDelete: Cascade)
+  approved_by   String?
+  approver      User?     @relation("JitApprover", fields: [approved_by], references: [id], onDelete: SetNull)
+  approved_at   DateTime?
+  consumed_at   DateTime?
+  denied_at     DateTime?
+  expires_at    DateTime
+  /// e.g. 'host'|'site'|'fleet'.
+  scope_kind    String
+  /// host-id or site-slug or '*' (fleet).
+  scope_value   String
+  /// e.g. 'self-update'|'site.delete'|'host.rotate_credentials'.
+  action        String
+  justification String?
+  created_at    DateTime  @default(now())
+
+  @@index([requested_by])
+  @@index([expires_at])
+  @@index([action])
+}
+
+/// v0.0.37 — Rolling state for anomaly detection. Auditor's #14.
+model AnomalyState {
+  key           String   @id
+  metric        String
+  count         Int      @default(0)
+  window_start  DateTime @default(now())
+  last_event_at DateTime @default(now())
+  fired_at      DateTime?
+  meta_json     Json?
+
+  @@index([metric])
+}
+
+/// v0.0.21 (P1.11) — per-host RBAC grant. An operator-role user can act on a
+/// host (read sites, deploy, attach domain) iff a row exists here OR they
+/// have a per-site grant on that host. Admin/superadmin bypass entirely.
+model UserHostGrant {
+  user_id    String
+  host_id    String
+  granted_at DateTime @default(now())
+  granted_by String?  // user_id of the superadmin who issued the grant
+  user       User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  host       HostVM   @relation(fields: [host_id], references: [id], onDelete: Cascade)
+  @@id([user_id, host_id])
+  @@index([host_id])
+}
+
+/// v0.0.21 (P1.11) — per-site RBAC grant. An operator-role user can edit a
+/// specific (host, slug) tuple. Per-host grant supersedes per-site (an
+/// operator with host grant doesn't need per-site grants for that host).
+model UserSiteGrant {
+  user_id    String
+  host_id    String
+  slug       String
+  granted_at DateTime @default(now())
+  granted_by String?
+  user       User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  host       HostVM   @relation(fields: [host_id], references: [id], onDelete: Cascade)
+  @@id([user_id, host_id, slug])
+  @@index([host_id, slug])
+}
+
+/// SECURITY: I-2 invariant — per-host bearer + AAD binding.
+/// encrypted_credentials and encrypted_api_token are AES-GCM blobs whose AAD
+/// is the HostVM row id (`host.id`). See SECURITY.md §I-2. The check:security
+/// lint enforces every encrypt/decrypt call on these columns passes host.id.
+model HostVM {
+  id                        String      @id @default(uuid())
+  label                     String
+  ip                        String      @unique
+  ssh_port                  Int         @default(22)
+  // AES-GCM ciphertext of {ssh_user, auth_type:'key', key}
+  encrypted_credentials     String
+  key_version               Int         @default(1)
+  // AES-GCM ciphertext of the 32-byte hex bearer issued at bootstrap
+  encrypted_api_token       String?
+  // bcrypt of the bearer (for verification)
+  api_token_hash            String?
+  renderer_version          String?
+  supported_schema_versions Int[]       @default([])
+  status                    String      @default("pending")
+  bootstrap_state           String      @default("pending")
+  bootstrap_log_json        Json?
+  // F-01: SSH ed25519 fingerprint captured during provisioning. Subsequent
+  // connects verify the presented host key against this value via hostVerifier.
+  // Null during initial provisioning / legacy rows (TOFU one-time capture).
+  host_key_fingerprint      String?
+  // Hex SHA-256 of the upstream commit this host was provisioned from.
+  // Used by host-api self-update to refuse unexpected refs (F-04).
+  expected_commit           String?
+  created_at                DateTime    @default(now())
+  domains                   Domain[]
+  deploy_logs               DeployLog[]
+  user_host_grants          UserHostGrant[]
+  user_site_grants          UserSiteGrant[]
+}
+
+model Domain {
+  id              String    @id @default(uuid())
+  fqdn            String    @unique
+  slug            String
+  host_id         String
+  host            HostVM    @relation(fields: [host_id], references: [id])
+  tls             Boolean   @default(false)
+  last_attempt_at DateTime?
+  attempts_today  Int       @default(0)
+  created_at      DateTime  @default(now())
+}
+
+model DeployLog {
+  id             String   @id @default(uuid())
+  host_id        String
+  host           HostVM   @relation(fields: [host_id], references: [id])
+  slug           String
+  status         String   // success|failed
+  message        String?
+  schema_version Int
+  created_at     DateTime @default(now())
+
+  @@index([host_id, slug, created_at])
+}
+
+/// v0.0.30 — re-audit: admin AuditEvent was a normal Prisma row; anyone with
+/// DATABASE_URL could `DELETE FROM`. Now hash-chained: every row carries
+/// `prev_mac` (HMAC of previous row's mac) + `mac` (HMAC of prev|line). The
+/// chain is verifiable end-to-end with FF_AUDIT_SECRET. Tampering with any
+/// row breaks every row after it. Combined with `FF_AUDIT_SIEM_URL`
+/// real-time forwarding, the SIEM holds an independent off-system copy.
+///
+/// `chain_seq` is monotonic per-process; restart pulls the latest seq from
+/// the row with the largest seq and continues. Verification CLI:
+/// `npm run audit:verify` (lib/audit-verify.ts).
+model AuditEvent {
+  id            String   @id @default(uuid())
+  actor_user_id String?
+  actor         User?    @relation(fields: [actor_user_id], references: [id])
+  ip            String?
+  action        String
+  target_type   String?
+  target_id     String?
+  meta_json     Json?
+  /// v0.0.30 — HMAC-chain fields. Backward-compat: pre-v0.0.30 rows have
+  /// chain_seq=NULL + null macs; verifier tolerates that prefix and starts
+  /// chain validation at the first non-null seq.
+  chain_seq     BigInt?
+  prev_mac      String?
+  mac           String?
+  /// v0.0.31 — exact serialized JSON bytes that were HMAC'd. Stored
+  /// alongside the row so the verifier doesn't depend on JSONB key-order
+  /// preservation (which Postgres does NOT guarantee). v0.0.30 rows have
+  /// line_canonical=NULL; verifier reports those as legacy.
+  line_canonical String?
+  /// v0.0.32 — Ed25519 signature over (chain_seq || prev_mac || mac).
+  /// Witness key is provisioned separately from FF_AUDIT_SECRET (KMS / HSM
+  /// / offline) so a leak of FF_AUDIT_SECRET alone cannot re-anchor the
+  /// chain. witness_key_id identifies which witness key signed (rotation).
+  witness_sig    String?
+  witness_key_id String?
+  created_at    DateTime @default(now())
+
+  @@index([created_at])
+  @@index([actor_user_id])
+  @@index([chain_seq])
+}
+
+/// SECURITY: I-5 invariant — AAD binding. encrypted_ip's AAD is user_id.
+/// See SECURITY.md §I-5. The admin/scripts/check-aad-binding.ts lint fails CI
+/// if any encrypt/decrypt of this column omits or forges the AAD.
+// Stage 2 (v0.2.2): per-login history + "last successful login" UI.
+// ip_hash is an HMAC for the "familiar IP?" check without decrypting every row.
+model LoginEvent {
+  id           String   @id @default(uuid())
+  user_id      String
+  user         User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  encrypted_ip String // AES-GCM ciphertext, AAD = user_id
+  ip_hash      String // HMAC-SHA256(master_secret, ip) for indexed "familiar?" lookup
+  ua_hash      String // HMAC of User-Agent
+  success      Boolean
+  created_at   DateTime @default(now())
+
+  @@index([user_id, created_at])
+  @@index([user_id, ip_hash])
+}
+
+/// SECURITY: I-5 invariant — AAD binding. encrypted_seed's AAD is user_id.
+/// A copy of the row pasted into another user's seat fails to decrypt.
+/// See SECURITY.md §I-5.
+// Stage 2 (v0.2.3): email 2FA.
+// v0.0.19 (P1.10): added TOTP — `mode` selects between email-OTP and TOTP
+// (RFC 6238). encrypted_seed serves both: HMAC key for email mode, raw TOTP
+// secret for totp mode. recovery_codes_hash holds bcrypt hashes of one-time
+// recovery codes (10 codes per user, used once each, hidden from operator UI).
+model TwoFactorSetting {
+  user_id              String    @id
+  user                 User      @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  enabled              Boolean   @default(false)
+  mode                 String    @default("email") // 'email' | 'totp'
+  encrypted_seed       String // AES-GCM, AAD = user_id. Email mode: HMAC key. TOTP mode: base32-decoded TOTP secret.
+  key_version          Int       @default(1)
+  recovery_codes_hash  String? // JSON array of bcrypt hashes; consumed-on-use
+  enrolled_at          DateTime  @default(now())
+  last_used_at         DateTime?
+}
+
+/// v0.0.28 (P1.11+) — durable rate-limit + replay-nonce store.
+///
+/// Replaces the per-process in-memory Map<> buckets used by:
+///   - /api/auth/2fa/totp/enroll  confirm-rate
+///   - /api/auth/2fa/totp/enroll  begin-rate (NEW in v0.0.28; stops the
+///     stolen-cookie + known-password DOS that overwrites recovery codes)
+///   - /api/auth/2fa/challenge    per-user challenge-rate
+///   - twofa-totp.ts             TOTP code replay nonce
+///
+/// Re-audit pattern: the same in-memory rate-limit flaw shipped three
+/// times. v0.0.28 fixes once, fixes everywhere. Schema is intentionally
+/// generic (key + bucket + ts) so future limiters use the same row.
+///
+/// Cleanup: a once-a-night cron prunes rows where ts < now - max_window.
+model RateLimitEvent {
+  id        String   @id @default(uuid())
+  /// Bucket name — e.g. 'totp_confirm', 'totp_begin', '2fa_challenge', 'totp_replay'.
+  bucket    String
+  /// Subject — usually a user_id, sometimes "user|code" for replay nonces,
+  /// sometimes an IP for IP-bucket fallbacks. Free-form on purpose.
+  subject   String
+  /// When the attempt was made.
+  ts        DateTime @default(now())
+  /// Optional metadata (used by replay-nonce: payload = the code that was accepted).
+  payload   String?
+
+  @@index([bucket, subject, ts])
+}
+
+model TwoFactorChallenge {
+  id          String    @id @default(uuid())
+  user_id     String
+  user        User      @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  code_hash   String // bcrypt
+  expires_at  DateTime
+  consumed_at DateTime?
+  attempts    Int       @default(0)
+  ip          String
+  created_at  DateTime  @default(now())
+
+  @@index([user_id, expires_at])
+}
+
+// Stage 1: auto-update from GitHub.
+// One row per update attempt. Webhook + poll fallback enqueue rows with
+// status='queued'; the update-runner systemd timer advances them through
+// running -> succeeded/failed/rolled_back. host_report_json captures the
+// {ok:[], failed:[]} summary emitted by host-rollout.ts.
+model UpdateRun {
+  id               String    @id @default(uuid())
+  tag              String
+  source           String    // "webhook" | "poll" | "manual"
+  status           String    @default("queued") // queued|running|succeeded|failed|rolled_back
+  started_at       DateTime?
+  finished_at      DateTime?
+  error            String?
+  rolled_back      Boolean   @default(false)
+  previous_tag     String?
+  host_report_json Json?
+  created_at       DateTime  @default(now())
+
+  @@index([status, created_at])
+}
