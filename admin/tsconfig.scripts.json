@@ -1,0 +1,27 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "commonjs",
+    "moduleResolution": "node",
+    "jsx": "preserve",
+    "esModuleInterop": true,
+    "noEmit": false,
+    "outDir": "./scripts/dist",
+    "target": "ES2022",
+    "isolatedModules": false,
+    "baseUrl": ".",
+    // Pin the rootDir so tsc emits scripts at scripts/dist/scripts/*.js
+    // and lib at scripts/dist/src/lib/*.js, matching the hard-coded paths
+    // in install.sh / update-runner.sh / cron / systemd units. Without
+    // this the shared/ include below (which is empty for scripts today,
+    // kept for future) would push the rootDir up to `..` and the emitted
+    // tree would drift to scripts/dist/admin/scripts/*.js.
+    "rootDir": ".",
+    "paths": {
+      "@/*": ["src/*"],
+      "@shared/*": ["../shared/*"]
+    }
+  },
+  "include": ["scripts/**/*.ts", "src/lib/**/*.ts"],
+  "exclude": ["src/lib/site-export.ts"]
+}
