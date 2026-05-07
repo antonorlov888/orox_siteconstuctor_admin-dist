@@ -1,0 +1,3 @@
+{
+  "/(dashboard)/settings/twofa/page": "app/(dashboard)/settings/twofa/page.js"
+}

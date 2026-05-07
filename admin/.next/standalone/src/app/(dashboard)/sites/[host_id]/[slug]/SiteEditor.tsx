@@ -1,0 +1,558 @@
+'use client';
+
+import { useCallback, useMemo, useRef, useState } from 'react';
+import type { AnyBlock, LanguageCode, SiteConfig, Theme } from '@/types/blocks';
+import { BLOCK_TYPES, ADDABLE_BLOCK_TYPES, BLOCK_TYPE_META, blockLabel, blockSummary, BlockEditor, makeBlock } from '@/components/BlockEditor';
+import DesignEditor from '@/components/DesignEditor';
+import IssuesPanel, { validateSiteConfig } from '@/components/BlockEditor/IssuesPanel';
+import LanguagesPanel from '@/components/BlockEditor/LanguagesPanel';
+import { DEFAULT_THEME } from '@/types/theme-presets';
+import { LocaleContext, type LocaleContextValue } from '@/lib/i18n';
+import type { UIStrings } from '@/lib/ui-locale/types';
+import DeleteSiteButton from './DeleteSiteButton';
+
+type Tab = 'content' | 'design' | 'issues';
+
+/**
+ * Site editor shell. Holds working copy of SiteConfig in state. User can:
+ *   - add blocks of any of the 11 supported types
+ *   - edit each block
+ *   - reorder (up/down)
+ *   - toggle visibility
+ *   - remove
+ *   - deploy → PUT /api/sites/:host/:slug  (which invokes deploy.ts
+ *     including the per-slug advisory lock and capabilities check)
+ *
+ * Stage 3d — when `config.languages.length > 1` the header shows a small
+ * tab strip (EN / RU / …). Switching re-renders every block editor with
+ * the new active locale via LocaleContext. Single-language sites don't
+ * show the strip — monolingual UX is preserved.
+ */
+export default function SiteEditor({
+  hostId,
+  slug,
+  initial,
+  publicUrl,
+  siteStrings,
+}: {
+  hostId: string;
+  slug: string;
+  initial: SiteConfig;
+  /** URL for the "View live" button — attached domain if present, else
+   *  the host IP's /site/<slug>/ catch-all path. Set by the server
+   *  component (page.tsx) so this client component doesn't need to read
+   *  the Host row. */
+  publicUrl: string;
+  /** Localised strings for the per-site chrome (languages chip, single-
+   *  language callout). Threaded in from the server page via
+   *  `getLocaleBundle()`. */
+  siteStrings: UIStrings['sites'];
+}) {
+  // Back-fill the default theme for v1 configs so the Design tab is always
+  // editable (the actual on-disk config keeps whatever shape it has until
+  // the user hits Deploy, at which point admin will PUT schema_version=2).
+  const initialWithTheme: SiteConfig = {
+    ...initial,
+    theme: initial.theme ?? DEFAULT_THEME,
+  };
+  const [config, setConfig] = useState<SiteConfig>(initialWithTheme);
+  const [tab, setTab] = useState<Tab>('content');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  // Refs keyed by block id so the Issues tab can scroll the matching
+  // block into view + expand it when an issue row is clicked.
+  const blockCardRefs = useRef<Map<string, HTMLDivElement | null>>(new Map());
+
+  // Stage 3d — resolve language state. A site with no `languages` field is
+  // single-language; the locale is 'en' by default and the tab strip stays
+  // hidden. When the user adds languages via the Design tab the editor
+  // tab-bar appears, and `locale` becomes the authoring locale.
+  const languages: LanguageCode[] = config.languages ?? [];
+  const defaultLang: LanguageCode = config.default_language ?? languages[0] ?? 'en';
+  const effectiveLanguages = languages.length > 0 ? languages : [defaultLang];
+  const [locale, setLocale] = useState<LanguageCode>(defaultLang);
+
+  // Clamp `locale` back into the current list if the user removes the
+  // language we were editing. Pure compute, no effect — this runs during
+  // render and we call setLocale synchronously (React 18+ allows this).
+  if (!effectiveLanguages.includes(locale)) {
+    // Defer via microtask to avoid setState-in-render warnings.
+    queueMicrotask(() => setLocale(defaultLang));
+  }
+  const localeCtx: LocaleContextValue = useMemo(
+    () => ({
+      locale: effectiveLanguages.includes(locale) ? locale : defaultLang,
+      defaultLocale: defaultLang,
+      languages: effectiveLanguages,
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [locale, defaultLang, effectiveLanguages.join(',')],
+  );
+
+  // Validator runs on every render — cheap (pure schema walk, no network).
+  // The tab badge shows the error count; warnings/infos don't bump it.
+  const issues = useMemo(() => validateSiteConfig(config), [config]);
+  const errorCount = issues.filter((i) => i.severity === 'error').length;
+
+  function setTheme(next: Theme) {
+    setConfig((c) => ({ ...c, theme: next, schema_version: 2 }));
+  }
+
+  function setSiteLanguages(next: { languages: LanguageCode[] | undefined; default_language: LanguageCode | undefined }) {
+    setConfig((c) => {
+      const updated: SiteConfig = { ...c };
+      if (next.languages && next.languages.length > 0) {
+        updated.languages = next.languages;
+      } else {
+        delete updated.languages;
+      }
+      if (next.default_language) {
+        updated.default_language = next.default_language;
+      } else {
+        delete updated.default_language;
+      }
+      return updated;
+    });
+  }
+
+  const toggleExpand = useCallback((id: string) => {
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  /**
+   * Called when the Issues panel asks us to reveal a specific block.
+   * Switches to the Content tab, expands the block, and scrolls the
+   * card into view.
+   */
+  const revealBlock = useCallback((blockId: string) => {
+    setTab('content');
+    setExpanded((prev) => {
+      if (prev.has(blockId)) return prev;
+      const next = new Set(prev);
+      next.add(blockId);
+      return next;
+    });
+    // Defer the scroll one frame so React has time to mount the expanded
+    // editor; otherwise we scroll to the collapsed header height.
+    requestAnimationFrame(() => {
+      const el = blockCardRefs.current.get(blockId);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  }, []);
+
+  function replaceBlock(id: string, next: AnyBlock) {
+    setConfig((c) => ({
+      ...c,
+      blocks: c.blocks.map((b) => (b.id === id ? next : b)),
+    }));
+  }
+
+  function addBlock(type: (typeof BLOCK_TYPES)[number]) {
+    const order = config.blocks.length;
+    setConfig((c) => ({ ...c, blocks: [...c.blocks, makeBlock(type, order)] }));
+  }
+
+  function remove(id: string) {
+    setConfig((c) => ({
+      ...c,
+      blocks: c.blocks
+        .filter((b) => b.id !== id)
+        .map((b, i) => ({ ...b, order: i })),
+    }));
+  }
+
+  function move(id: string, delta: -1 | 1) {
+    setConfig((c) => {
+      const idx = c.blocks.findIndex((b) => b.id === id);
+      const j = idx + delta;
+      if (idx < 0 || j < 0 || j >= c.blocks.length) return c;
+      const arr = [...c.blocks];
+      const [x] = arr.splice(idx, 1);
+      arr.splice(j, 0, x);
+      return { ...c, blocks: arr.map((b, i) => ({ ...b, order: i })) };
+    });
+  }
+
+  function toggleVisible(id: string) {
+    setConfig((c) => ({
+      ...c,
+      blocks: c.blocks.map((b) =>
+        b.id === id ? { ...b, visible: !b.visible } : b
+      ),
+    }));
+  }
+
+  async function deploy() {
+    setErr(null);
+    setMsg(null);
+    setBusy(true);
+    try {
+      const res = await fetch(
+        `/api/sites/${encodeURIComponent(hostId)}/${encodeURIComponent(slug)}`,
+        {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(config),
+        }
+      );
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
+      setMsg(`Deployed v${body.version}`);
+      setConfig((c) => ({ ...c, version: body.version }));
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const showLangTabs = effectiveLanguages.length > 1 && tab === 'content';
+
+  return (
+    <LocaleContext.Provider value={localeCtx}>
+      <div className="card">
+        <div className="row">
+          <span className="dim small">
+            version {config.version} · schema v{config.schema_version}
+            {config.theme?.preset ? ` · theme: ${config.theme.preset}` : ''}
+            {' · '}
+            <button
+              type="button"
+              className="linklike"
+              onClick={() => setTab('design')}
+              title={siteStrings.openDesignLanguages}
+              style={{
+                background: 'none',
+                border: 'none',
+                padding: 0,
+                color: 'inherit',
+                cursor: 'pointer',
+                textDecoration: 'underline',
+                textUnderlineOffset: 2,
+                font: 'inherit',
+              }}
+            >
+              {siteStrings.languagesChipPrefix} {effectiveLanguages.join(', ')}
+            </button>
+          </span>
+          <div className="spacer" />
+          <div className="row" style={{ gap: 4 }}>
+            <button
+              type="button"
+              className={`btn small ${tab === 'content' ? '' : 'secondary'}`}
+              onClick={() => setTab('content')}
+            >
+              Content
+            </button>
+            <button
+              type="button"
+              className={`btn small ${tab === 'design' ? '' : 'secondary'}`}
+              onClick={() => setTab('design')}
+            >
+              Design
+            </button>
+            <button
+              type="button"
+              className={`btn small ${tab === 'issues' ? '' : 'secondary'}`}
+              onClick={() => setTab('issues')}
+              title="Missing required fields and structural warnings"
+            >
+              Issues
+              {errorCount > 0 && (
+                <span
+                  style={{
+                    display: 'inline-block',
+                    marginLeft: 6,
+                    minWidth: 18,
+                    padding: '0 5px',
+                    borderRadius: 9,
+                    background: 'var(--danger, #d93636)',
+                    color: '#fff',
+                    fontSize: '.72em',
+                    fontWeight: 700,
+                    lineHeight: '17px',
+                    textAlign: 'center',
+                  }}
+                >
+                  {errorCount}
+                </span>
+              )}
+            </button>
+          </div>
+          {tab === 'content' && (
+            <select
+              className="input"
+              style={{ width: 220 }}
+              value=""
+              onChange={(e) => {
+                const v = e.target.value;
+                if (v) addBlock(v as (typeof BLOCK_TYPES)[number]);
+                e.target.value = '';
+              }}
+              title="Add a new block to the page"
+            >
+              <option value="">+ add block…</option>
+              {/* Stage 3c — ADDABLE_BLOCK_TYPES hides deprecated types
+                  (currently just text_image) from the "+ add" picker. Any
+                  existing block in the config still renders and is editable
+                  via BLOCK_TYPES. */}
+              {ADDABLE_BLOCK_TYPES.map((t) => {
+                const m = BLOCK_TYPE_META[t];
+                return (
+                  <option key={t} value={t} title={m.description}>
+                    {m.icon}  {m.label}
+                  </option>
+                );
+              })}
+            </select>
+          )}
+          {/* Stage 3b BUG C: View-live deep-links to the public URL in a
+              new tab. If no domain is attached we fall back to the bare-IP
+              /site/<slug>/ path that the IP-fallback nginx conf routes. */}
+          <a
+            className="btn small secondary"
+            href={publicUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            title={`Open the published site in a new tab: ${publicUrl}`}
+          >
+            View live ↗
+          </a>
+          <button className="btn" onClick={deploy} disabled={busy}>
+            {busy ? 'Deploying…' : 'Deploy'}
+          </button>
+        </div>
+        {msg && <p className="ok small">{msg}</p>}
+        {err && <p className="error small">{err}</p>}
+      </div>
+
+      {/* Stage 3d — language tab strip. Single source of truth for the
+          active editing locale; every block editor consumes it via
+          LocaleContext. Only visible on the Content tab and only when
+          the site has declared more than one language. */}
+      {showLangTabs && (
+        <div className="card" style={{ paddingTop: 8, paddingBottom: 8 }}>
+          <div className="row" style={{ gap: 6, alignItems: 'center' }}>
+            <span className="dim small" style={{ marginRight: 4 }}>Editing language:</span>
+            {effectiveLanguages.map((code) => {
+              const isActive = code === localeCtx.locale;
+              return (
+                <button
+                  key={code}
+                  type="button"
+                  className={`btn small ${isActive ? '' : 'secondary'}`}
+                  onClick={() => setLocale(code)}
+                  aria-pressed={isActive}
+                  title={code === defaultLang ? 'Default language' : undefined}
+                >
+                  {code.toUpperCase()}
+                  {code === defaultLang && (
+                    <span
+                      className="small"
+                      style={{
+                        marginLeft: 6,
+                        fontSize: '.7em',
+                        opacity: 0.7,
+                        fontWeight: 400,
+                      }}
+                    >
+                      default
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+            <div className="spacer" />
+            <span className="dim small">
+              Text fields left blank fall back to <strong>{defaultLang.toUpperCase()}</strong>.
+            </span>
+          </div>
+        </div>
+      )}
+
+      {tab === 'design' && (
+        <>
+          <DesignEditor theme={config.theme} onChange={setTheme} />
+          <LanguagesPanel
+            languages={config.languages}
+            defaultLanguage={config.default_language}
+            implicitDefault={defaultLang}
+            onChange={setSiteLanguages}
+          />
+        </>
+      )}
+
+      {tab === 'issues' && (
+        <IssuesPanel issues={issues} onJumpToBlock={revealBlock} />
+      )}
+
+      {tab === 'content' && effectiveLanguages.length === 1 && (
+        <div
+          className="card"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 12,
+            marginBottom: 12,
+            background: '#f1f5f9',
+            border: '1px solid var(--border)',
+          }}
+        >
+          <span className="small dim">{siteStrings.singleLangCallout}</span>
+          <div className="spacer" />
+          <button
+            type="button"
+            className="btn secondary small"
+            onClick={() => setTab('design')}
+          >
+            {siteStrings.addLanguage} →
+          </button>
+        </div>
+      )}
+
+      {tab === 'content' && config.blocks.map((block, i) => {
+        const isOpen = expanded.has(block.id);
+        return (
+          <div
+            key={block.id}
+            className="card"
+            ref={(el) => {
+              if (el) blockCardRefs.current.set(block.id, el);
+              else blockCardRefs.current.delete(block.id);
+            }}
+          >
+            <div className="row">
+              <button
+                type="button"
+                className="btn small secondary"
+                onClick={() => toggleExpand(block.id)}
+                aria-expanded={isOpen}
+              >
+                {isOpen ? '▾' : '▸'}
+              </button>
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  width: 28,
+                  height: 28,
+                  borderRadius: 6,
+                  background: 'var(--bg-elev-2)',
+                  border: '1px solid var(--border)',
+                  fontSize: '1em',
+                }}
+                aria-hidden="true"
+              >
+                {BLOCK_TYPE_META[block.type].icon}
+              </span>
+              <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
+                  <strong>{blockLabel(block.type)}</strong>
+                  <span className="dim small">{blockSummary(block, localeCtx.defaultLocale)}</span>
+                </div>
+                <span className="dim small mono">#{i} · {block.anchor_id}</span>
+              </div>
+              <div className="spacer" />
+              <button
+                className="btn small secondary"
+                onClick={() => toggleVisible(block.id)}
+              >
+                {block.visible ? 'visible' : 'hidden'}
+              </button>
+              <button
+                className="btn small secondary"
+                onClick={() => move(block.id, -1)}
+                disabled={i === 0}
+              >
+                ↑
+              </button>
+              <button
+                className="btn small secondary"
+                onClick={() => move(block.id, 1)}
+                disabled={i === config.blocks.length - 1}
+              >
+                ↓
+              </button>
+              <button
+                className="btn small danger"
+                onClick={() => {
+                  if (confirm(`Remove ${block.type}?`)) remove(block.id);
+                }}
+              >
+                remove
+              </button>
+            </div>
+            {isOpen && (
+              <div style={{ marginTop: 12 }}>
+                <div className="row">
+                  <label style={{ flex: 1 }}>
+                    <span>Anchor id</span>
+                    <input
+                      className="input"
+                      value={block.anchor_id}
+                      onChange={(e) =>
+                        replaceBlock(block.id, { ...block, anchor_id: e.target.value })
+                      }
+                    />
+                  </label>
+                  <label style={{ width: 140 }}>
+                    <span>Padding</span>
+                    <select
+                      className="input"
+                      value={block.style.padding}
+                      onChange={(e) =>
+                        replaceBlock(block.id, {
+                          ...block,
+                          style: { ...block.style, padding: e.target.value as 'sm' | 'md' | 'lg' },
+                        })
+                      }
+                    >
+                      <option value="sm">sm</option>
+                      <option value="md">md</option>
+                      <option value="lg">lg</option>
+                    </select>
+                  </label>
+                  <label style={{ width: 160 }}>
+                    <span>BG colour</span>
+                    <input
+                      className="input"
+                      value={block.style.bg_color ?? ''}
+                      onChange={(e) =>
+                        replaceBlock(block.id, {
+                          ...block,
+                          style: {
+                            ...block.style,
+                            bg_color: e.target.value || undefined,
+                          },
+                        })
+                      }
+                      placeholder="#fff"
+                    />
+                  </label>
+                </div>
+                <BlockEditor
+                  block={block}
+                  hostId={hostId}
+                  slug={slug}
+                  onChange={(next) => replaceBlock(block.id, next)}
+                />
+              </div>
+            )}
+          </div>
+        );
+      })}
+
+      {tab === 'content' && (
+        <DeleteSiteButton hostId={hostId} slug={slug} />
+      )}
+    </LocaleContext.Provider>
+  );
+}

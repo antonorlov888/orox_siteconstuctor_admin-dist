@@ -1,0 +1,26 @@
+[Unit]
+Description=WECO host VM license-presence beacon (one-shot)
+Documentation=https://weco.nexaxt.com/security#outbound-calls
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+EnvironmentFile=-/etc/ff-host/env
+ExecStart=/usr/local/sbin/ff-host-heartbeat
+Nice=10
+IOSchedulingClass=idle
+
+# Hardening — script only needs to read /etc/ff-host and reach the network.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+LockPersonality=yes
+ReadOnlyPaths=/etc/ff-host /opt/ff-host-src

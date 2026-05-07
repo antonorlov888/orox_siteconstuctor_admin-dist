@@ -1,0 +1,3 @@
+module.exports=[13844,a=>{"use strict";var b=a.i(66680);a.s(["verifySsoFinishToken",0,function(a){let c,d=a.lastIndexOf(".");if(d<0)return null;let e=a.slice(0,d),f=a.slice(d+1),g=(0,b.createHmac)("sha256",function(){let a=process.env.NEXTAUTH_SECRET;if(!a)throw Error("sso-finish-token: NEXTAUTH_SECRET missing");return a}()).update(e).digest("base64url"),h=Buffer.from(g,"base64url"),i=Buffer.from(f,"base64url");if(h.length!==i.length||!(0,b.timingSafeEqual)(h,i))return null;try{c=JSON.parse(Buffer.from(e,"base64url").toString("utf8"))}catch{return null}return c.exp<Math.floor(Date.now()/1e3)?null:c}])}];
+
+//# sourceMappingURL=src_lib_sso-finish-token_ts_07f.hg0._.js.map
