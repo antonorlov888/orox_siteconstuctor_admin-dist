@@ -1,0 +1,54 @@
+import Link from 'next/link';
+import { prisma } from '@/lib/db';
+import { Badge } from '@/components/common/Badge';
+import DetachButton from './DetachButton';
+
+export const dynamic = 'force-dynamic';
+
+export default async function DomainsPage() {
+  const domains = await prisma.domain.findMany({
+    orderBy: { created_at: 'desc' },
+    include: { host: { select: { label: true, ip: true } } },
+  });
+  return (
+    <>
+      <div className="row">
+        <h1 style={{ margin: 0 }}>Domains</h1>
+        <div className="spacer" />
+        <Link className="btn" href="/domains/new">Attach domain</Link>
+      </div>
+      <div className="card" style={{ marginTop: 16 }}>
+        {domains.length === 0 ? (
+          <p className="dim">No domains attached yet.</p>
+        ) : (
+          <table>
+            <thead>
+              <tr>
+                <th>FQDN</th>
+                <th>Host</th>
+                <th>Slug</th>
+                <th>TLS</th>
+                <th>Attempts today</th>
+                <th>Last attempt</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {domains.map((d) => (
+                <tr key={d.id}>
+                  <td className="mono">{d.fqdn}</td>
+                  <td>{d.host.label} <span className="dim small">({d.host.ip})</span></td>
+                  <td className="mono">{d.slug}</td>
+                  <td>{d.tls ? <Badge tone="ok">https</Badge> : <Badge tone="pending">pending</Badge>}</td>
+                  <td className="mono">{d.attempts_today}</td>
+                  <td className="mono small">{d.last_attempt_at?.toISOString() ?? '—'}</td>
+                  <td><DetachButton fqdn={d.fqdn} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </>
+  );
+}

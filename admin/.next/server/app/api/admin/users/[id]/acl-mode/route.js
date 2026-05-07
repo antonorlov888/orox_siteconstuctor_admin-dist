@@ -1,0 +1,10 @@
+var R=require("../../../../../../chunks/[turbopack]_runtime.js")("server/app/api/admin/users/[id]/acl-mode/route.js")
+R.c("server/chunks/[root-of-the-server]__0g~kmoa._.js")
+R.c("server/chunks/node_modules_zod_v3_external_0_2gmko.js")
+R.c("server/chunks/node_modules_next_11synfn._.js")
+R.c("server/chunks/node_modules_13f46i7._.js")
+R.c("server/chunks/[root-of-the-server]__13~sq24._.js")
+R.c("server/chunks/_0ypb717._.js")
+R.c("server/chunks/_next-internal_server_app_api_admin_users_[id]_acl-mode_route_actions_0hh7r.m.js")
+R.m(84931)
+module.exports=R.m(84931).exports

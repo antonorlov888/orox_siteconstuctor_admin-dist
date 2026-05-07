@@ -1,0 +1,145 @@
+# Per-site server block. bootstrap + host-api render this into /etc/nginx/sites-enabled/<slug>.conf.
+# Placeholders: {{SLUG}}, {{DOMAIN}}, {{WWW_ROOT}}, {{HOST_API_PORT}}.
+# certbot --nginx will later inject TLS blocks and a second server{} for :443.
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name {{DOMAIN}};
+
+    root {{WWW_ROOT}};
+    index index.html;
+
+    # Stage 2 (v0.2.0): shared security-headers snippet. The /_pdf/ location
+    # below overrides with a relaxed per-location CSP for PDF.js.
+    include /etc/nginx/snippets/ff-security-headers.conf;
+
+    # Stage 3d — language-aware root. If the request is `/` (with or
+    # without `?lang=<code>`), try the per-language copy
+    # (`/var/www/<slug>/<code>/index.html`) first, then fall back to the
+    # default-language `/var/www/<slug>/index.html`. Single-language sites
+    # don't emit subdirectories, so $ff_lang_seg is "" and try_files
+    # resolves straight to the default index. Deep links (`/about`,
+    # `/some/file.png`) continue to hit the generic location below.
+    location = / {
+        limit_req zone=ff_pub burst=60 nodelay;
+        try_files ${ff_lang_seg}/index.html /index.html =404;
+    }
+
+    # Static site
+    location / {
+        limit_req zone=ff_pub burst=60 nodelay;
+        try_files $uri $uri/ =404;
+    }
+
+    # Assets: long-lived cache (hashed filenames are future work; in Phase 1 we set a short max-age).
+    location /assets/ {
+        expires 5m;
+        add_header Cache-Control "public, max-age=300" always;
+    }
+
+    # PDF.js viewer bundle — relax CSP to allow worker + eval (needed by prebuilt viewer).
+    location /_pdf/ {
+        # nginx types{} inside a location REPLACES the inherited map — so
+        # re-declare html/css/png/etc. here, not just mjs. Otherwise the
+        # viewer.html itself gets served as application/octet-stream and
+        # the browser downloads it instead of rendering.
+        types {
+            text/html                  html htm;
+            text/css                   css;
+            application/javascript     mjs js;
+            image/png                  png;
+            image/jpeg                 jpg jpeg;
+            image/svg+xml              svg;
+            application/json           json;
+            application/wasm           wasm;
+            font/woff2                 woff2;
+            font/woff                  woff;
+        }
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "SAMEORIGIN" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        add_header Content-Security-Policy "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-eval' 'unsafe-inline' blob:; worker-src 'self' blob:; object-src 'self' data: blob:; frame-ancestors 'self'" always;
+        try_files $uri $uri/ =404;
+    }
+
+    # Stage 3b BUG A: public token-mint endpoint. The PDF viewer calls this
+    # on page load to get a fresh 60s-TTL stream token; host-api enforces
+    # the Referer gate server-side (mirroring /pdf-stream). The old
+    # approach — token baked into HTML at render time — raced the TTL and
+    # produced the "blank canvas" symptom.
+    location ~ ^/sites/[a-z0-9][a-z0-9-]*/documents/[A-Za-z0-9_-]+/token$ {
+        limit_req zone=ff_pub burst=10 nodelay;
+        proxy_no_cache 1;
+        proxy_cache_bypass 1;
+        proxy_pass http://ff_host_api$request_uri;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header Referer $http_referer;
+        proxy_buffering off;
+        proxy_read_timeout 10s;
+    }
+
+    # Legacy `/token` path — retired in Stage 3b. Keep an explicit 404 so
+    # stale clients fail fast instead of falling through to `location /`.
+    location = /token {
+        return 404;
+    }
+
+    # PDF streaming — do NOT cache, do NOT serve stale.
+    location = /pdf-stream {
+        limit_req zone=ff_pub burst=10 nodelay;
+        proxy_no_cache 1;
+        proxy_cache_bypass 1;
+        proxy_pass http://ff_host_api/pdf-stream$is_args$args;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header Referer $http_referer;
+        proxy_buffering off;
+        proxy_read_timeout 60s;
+    }
+
+    # Stage 3c: per-page PNG render for the no-download PDF viewer.
+    location = /pdf-page {
+        limit_req zone=ff_pub burst=30 nodelay;
+        proxy_pass http://ff_host_api/pdf-page$is_args$args;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header Referer $http_referer;
+        proxy_buffering off;
+        proxy_read_timeout 30s;
+    }
+
+    # v0.4.1: in-page text search. First query per document spawns
+    # pdftotext (poppler-utils) and caches per-page text on disk; every
+    # subsequent query is a plain substring scan in memory. Same Referer +
+    # signed-token gate as /pdf-page.
+    location = /pdf-search {
+        limit_req zone=ff_pub burst=20 nodelay;
+        proxy_pass http://ff_host_api/pdf-search$is_args$args;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header Referer $http_referer;
+        proxy_buffering off;
+        proxy_read_timeout 30s;
+    }
+
+    # ACME HTTP-01 challenge — certbot --nginx handles this itself; explicit location here for safety.
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/_acme;
+        default_type "text/plain";
+        try_files $uri =404;
+    }
+
+    # v0.0.46 — RFC 9116. Public security contact / disclosure policy.
+    # Same content for every site; sourced from /var/sites/_shared/well-known.
+    location = /.well-known/security.txt {
+        alias /var/sites/_shared/well-known/security.txt;
+        default_type "text/plain";
+        add_header Cache-Control "public, max-age=86400" always;
+    }
+}
