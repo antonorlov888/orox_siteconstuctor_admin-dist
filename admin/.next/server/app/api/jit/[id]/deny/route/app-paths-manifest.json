@@ -1,0 +1,3 @@
+{
+  "/api/jit/[id]/deny/route": "app/api/jit/[id]/deny/route.js"
+}
