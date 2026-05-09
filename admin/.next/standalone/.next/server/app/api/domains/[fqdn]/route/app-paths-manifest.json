@@ -1,0 +1,3 @@
+{
+  "/api/domains/[fqdn]/route": "app/api/domains/[fqdn]/route.js"
+}

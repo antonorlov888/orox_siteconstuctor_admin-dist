@@ -1,0 +1,10 @@
+var R=require("../../../../../chunks/[turbopack]_runtime.js")("server/app/api/hosts/[id]/fail2ban/route.js")
+R.c("server/chunks/[root-of-the-server]__0whzctk._.js")
+R.c("server/chunks/node_modules_next_11synfn._.js")
+R.c("server/chunks/[root-of-the-server]__0d6v.d5._.js")
+R.c("server/chunks/[root-of-the-server]__13~sq24._.js")
+R.c("server/chunks/node_modules_13f46i7._.js")
+R.c("server/chunks/_0ypb717._.js")
+R.c("server/chunks/_next-internal_server_app_api_hosts_[id]_fail2ban_route_actions_129kuls.js")
+R.m(78498)
+module.exports=R.m(78498).exports
