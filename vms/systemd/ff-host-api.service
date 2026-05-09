@@ -1,0 +1,51 @@
+[Unit]
+Description=SPV website constructor host-api (Fastify, local-only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ff-host
+Group=ff-host
+WorkingDirectory=/opt/ff-host-src/vms/host-api
+EnvironmentFile=-/etc/ff-host/env
+ExecStart=/usr/bin/node /opt/ff-host-src/vms/host-api/dist/index.js
+Restart=on-failure
+RestartSec=2s
+LimitNOFILE=65536
+
+# Read bearer file directly; enforce that the file is 0400 and owned by ff-host.
+ReadOnlyPaths=/etc/ff-host
+# ReadWritePaths override ProtectSystem=strict for these paths.
+#   /var/sites        — site configs, uploads, per-document cache
+#   /var/www          — rendered HTML (atomic swaps land here)
+#   /var/log          — audit log
+#   /opt/ff-host-src  — source tree; /self-update runs `git fetch` here
+#   /var/lib/ff-host  — ff-host home; npm cache (~/.npm/_cacache)
+#   /etc/nginx        — per-site configs (sites-enabled/*.conf); written via
+#                       sudoers-whitelisted `install` command
+#   /etc/letsencrypt  — certbot account state + renewed certs
+#   /var/lib/letsencrypt — certbot work dir
+#   /var/log/letsencrypt — certbot log
+ReadWritePaths=/var/sites /var/www /var/log /opt/ff-host-src /var/lib/ff-host /etc/nginx /etc/letsencrypt /var/lib/letsencrypt /var/log/letsencrypt
+
+# Hardening
+# NoNewPrivileges cannot be enabled here: the host-api legitimately needs to
+# run `sudo -n install` (write to /etc/nginx/sites-enabled/) and `sudo -n
+# nginx -s reload` + `sudo -n ff-certbot`. The sudoers file for ff-host
+# whitelists ONLY those exact binaries with NOPASSWD; that's the actual gate.
+# NoNewPrivileges=yes would silently block all of those and every domain
+# attach would fail with the "no new privileges" sudo error.
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=yes
+MemoryDenyWriteExecute=no
+# Node JIT requires writable+executable mappings; leaving MemoryDenyWriteExecute=no.
+
+[Install]
+WantedBy=multi-user.target
