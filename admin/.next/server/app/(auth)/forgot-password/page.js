@@ -1,0 +1,13 @@
+var R=require("../../../chunks/ssr/[turbopack]_runtime.js")("server/app/(auth)/forgot-password/page.js")
+R.c("server/chunks/ssr/[root-of-the-server]__0_0bfwf._.js")
+R.c("server/chunks/ssr/node_modules_next_dist_esm_build_templates_app-page_031tsnr.js")
+R.c("server/chunks/ssr/[root-of-the-server]__0e4z_pr._.js")
+R.c("server/chunks/ssr/node_modules_next_dist_0l.0_h~._.js")
+R.c("server/chunks/ssr/[root-of-the-server]__020r_ne._.js")
+R.c("server/chunks/ssr/node_modules_next_dist_client_components_0inhx6q._.js")
+R.c("server/chunks/ssr/node_modules_next_dist_client_components_builtin_forbidden_0ghu-f7.js")
+R.c("server/chunks/ssr/node_modules_next_dist_client_components_builtin_unauthorized_0cjv-23.js")
+R.c("server/chunks/ssr/node_modules_next_dist_client_components_builtin_global-error_0lgvd_..js")
+R.c("server/chunks/ssr/_next-internal_server_app_(auth)_forgot-password_page_actions_0o4raco.js")
+R.m(13424)
+module.exports=R.m(13424).exports
