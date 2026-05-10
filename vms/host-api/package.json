@@ -1,0 +1,24 @@
+{
+  "name": "ff-host-api",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SPV website constructor host-api: local-only Fastify service that accepts configs + assets from the admin orchestrator and drives renderer + nginx + certbot.",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node -e \"require('fs').writeFileSync('dist/index.js', \\\"#!/usr/bin/env node\\\\nrequire('./vms/host-api/src/index');\\\\n\\\")\"",
+    "start": "node dist/index.js",
+    "dev": "ts-node src/index.ts",
+    "clean": "rm -rf dist"
+  },
+  "dependencies": {
+    "@fastify/multipart": "^8.3.0",
+    "fastify": "^4.28.1",
+    "proper-lockfile": "^4.1.2"
+  },
+  "devDependencies": {
+    "@types/node": "^20.12.12",
+    "@types/proper-lockfile": "^4.1.4",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.4.5"
+  }
+}
