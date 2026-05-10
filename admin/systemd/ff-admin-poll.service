@@ -1,0 +1,54 @@
+[Unit]
+# Stage 1: GitHub poll-fallback + nightly forced-window driver.
+#
+# Two responsibilities, bundled into one service because they share all
+# plumbing (Node invocation, .env load, prisma client):
+#
+#   1. Poll-fallback (60s-ish via its own timer): fetches
+#      releases/latest and enqueues a matching UpdateRun if current-tag
+#      is stale. De-dupes against the existing queue.
+#
+#   2. Nightly forced window (03:00 UTC via ff-admin-poll.timer
+#      OnCalendar=): trigger the worker with FF_FORCE_WINDOW=1 set so the
+#      idle gate (last-activity < 15min) is bypassed. Without this the
+#      operator has no way to update a 24/7 admin panel that never sees a
+#      full 15-minute quiet period.
+#
+# The unit invokes poll-fallback FIRST (enqueue), then the worker (which
+# will immediately pick up whatever we just enqueued because we export
+# FF_FORCE_WINDOW=1 in the environment).
+Description=SPV Admin auto-update poll + nightly forced window
+After=network-online.target postgresql.service ff-admin.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+Environment=FF_ADMIN_APP_DIR=/opt/ff-admin/admin
+Environment=FF_ADMIN_REPO_DIR=/opt/ff-admin
+Environment=FF_ADMIN_STATE_DIR=/var/lib/ff-admin
+Environment=FF_ADMIN_SERVICE_NAME=ff-admin
+Environment=FF_ADMIN_HEALTH_URL=http://127.0.0.1:3000/api/healthz
+# IMPORTANT: this env flag is what tells update-worker.ts to bypass the
+# zero-activity idle gate. Only set on this unit (not on the 60s one).
+Environment=FF_FORCE_WINDOW=1
+
+# Step 1: enqueue (poll) — cheap, pure Postgres + HTTPS.
+# v0.0.112 — wrapped in poll-runner.sh which self-heals scripts/dist
+# if a re-install / rsync wiped the compiled tree. Pre-fix this raw
+# `node …/update-poll-fallback.js` invocation crashed with
+# MODULE_NOT_FOUND on every fire and the operator-facing /system/
+# updates UI never saw an active_run row, leaving the page silent on
+# Update click.
+ExecStart=/bin/bash /opt/ff-admin/admin/scripts/poll-runner.sh
+
+# Step 2: drive the worker with FF_FORCE_WINDOW=1 so it skips the idle gate.
+# v0.0.62 — invoke via /bin/bash explicitly (see ff-admin-update.service).
+ExecStart=/bin/bash /opt/ff-admin/admin/scripts/update-runner.sh
+
+TimeoutStartSec=1200
+Restart=no
+
+[Install]
+WantedBy=multi-user.target
