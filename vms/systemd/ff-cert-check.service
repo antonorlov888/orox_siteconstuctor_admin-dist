@@ -1,0 +1,15 @@
+[Unit]
+Description=FF host: certbot expiry probe (writes /var/lib/ff-host/cert_expiry.json)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ff-cert-check
+# Hardening: read-only filesystem except the state dir and certbot's own
+# cache. We only invoke `certbot certificates` (read-only), so this works.
+ProtectSystem=strict
+ProtectHome=true
+NoNewPrivileges=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/ff-host /var/log

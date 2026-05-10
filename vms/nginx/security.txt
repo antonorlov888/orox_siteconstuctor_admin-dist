@@ -1,0 +1,8 @@
+Contact: mailto:security@nexaxt.com
+Expires: 2027-04-27T00:00:00Z
+Preferred-Languages: en, ru
+Canonical: https://weco.nexaxt.com/.well-known/security.txt
+Policy: https://weco.nexaxt.com/security.html
+Acknowledgments: https://weco.nexaxt.com/security.html
+# RFC 9116 — security researchers report findings to security@nexaxt.com.
+# We do not run a public bug bounty; coordinated disclosure preferred.
