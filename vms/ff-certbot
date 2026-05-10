@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# ff-certbot — narrow certbot wrapper called via sudo from host-api.
+#
+# F-03: the previous sudoers rule allowed `certbot *` which lets the caller
+# pass arbitrary arguments (--deploy-hook runs arbitrary commands as root,
+# etc.). This wrapper accepts only a single `--domain <fqdn>` argument,
+# validates it against a strict regex, and then execs certbot with a hard-
+# coded argument list. No hook flags, no certonly manual mode, no renaming.
+#
+# Usage (from host-api): sudo /usr/local/bin/ff-certbot --domain <fqdn>
+# Optional env: ADMIN_EMAIL (defaults to admin@example.com if absent).
+
+set -euo pipefail
+
+if [ "$#" -ne 2 ] || [ "$1" != "--domain" ]; then
+  echo "usage: ff-certbot --domain <fqdn>" >&2
+  exit 2
+fi
+
+DOMAIN="$2"
+
+# Strict FQDN: labels of [A-Za-z0-9-], no leading/trailing hyphen, >=2 labels,
+# each label 1..63 chars. Length-bounded; no leading dot. Same validator used
+# by vms/host-api/src/lib/nginx.ts isValidDomain.
+if ! [[ "$DOMAIN" =~ ^(([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)\.)+[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]]; then
+  echo "ff-certbot: invalid domain: $DOMAIN" >&2
+  exit 3
+fi
+if [ "${#DOMAIN}" -gt 253 ]; then
+  echo "ff-certbot: domain too long" >&2
+  exit 3
+fi
+
+EMAIL="${ADMIN_EMAIL:-admin@example.com}"
+
+# Hard-coded certbot invocation. No hook flags, no manual mode.
+exec /usr/bin/certbot \
+  --nginx \
+  -d "$DOMAIN" \
+  --non-interactive \
+  --agree-tos \
+  -m "$EMAIL"
