@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<!--
+  Minimal PDF viewer — renders server-side PNG pages from /pdf-page. No pdf.js
+  in the browser, no WebWorker, no ES module loader. Why: four earlier rounds
+  fighting pdf.js ESM (MIME, CSP, worker-src, ranges, token reuse) proved the
+  browser side is not worth the complexity for a view-only PDF use case.
+
+  Flow:
+    1. GET /sites/:slug/documents/:id/token?purpose=viewer
+       → {token, sid, page_count}  (multi-use viewer token, 5-min TTL)
+    2. Set <img src="/pdf-page?slug&id&t&sid&p=1">  — browser fetches PNG
+    3. Prev/Next/zoom just swap the src. Same token reused (viewer purpose).
+
+  No-download enforcement:
+    - Browser never receives a PDF file — only PNG page images.
+    - user-select: none on body + pointer-events: none on img → no text copy.
+    - oncontextmenu="return false;" on <body> disables right-click.
+    - Ctrl-S / Ctrl-P / Ctrl-C keydown handlers preventDefault().
+    - Screenshots are unavoidable; that's a known limit of any web UI.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Document viewer</title>
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; background: #2a2a2a; color: #eee; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { display: flex; flex-direction: column; overflow: hidden; user-select: none; -webkit-user-select: none; }
+  .bar { background: #1f1f1f; padding: .5rem .9rem; display: flex; align-items: center; gap: .6rem; border-bottom: 1px solid #000; flex: 0 0 auto; font-size: .9rem; position: relative; }
+  .bar button { background: #444; color: #eee; border: 0; padding: .38rem .75rem; border-radius: 4px; cursor: pointer; font-size: .9rem; line-height: 1; }
+  .bar button:hover { background: #555; }
+  .bar button:disabled { opacity: .4; cursor: default; }
+  .bar .pager { color: #bbb; font-variant-numeric: tabular-nums; }
+  .bar .spacer { flex: 1 1 auto; }
+  /* v0.4.1 — in-page search input + results panel. Input lives in the
+     toolbar; the panel is absolutely positioned below the input so it
+     overlays the page area without forcing a layout reflow. */
+  .search-form { display: flex; gap: .35rem; align-items: center; }
+  .search-form input {
+    background: #333; color: #eee; border: 1px solid #555; border-radius: 4px;
+    padding: .35rem .6rem; font-size: .88rem; outline: none; width: 200px;
+  }
+  .search-form input:focus { border-color: #88c; }
+  .search-form button[type=submit] { padding: .35rem .7rem; }
+  .search-panel {
+    position: absolute;
+    right: .9rem; top: calc(100% + 2px);
+    background: #1f1f1f; border: 1px solid #444; border-radius: 4px;
+    box-shadow: 0 8px 24px rgba(0,0,0,.55);
+    max-width: 420px; width: 420px; max-height: 60vh; overflow: auto;
+    z-index: 10;
+    display: none;
+  }
+  .search-panel.open { display: block; }
+  .search-status { padding: .6rem .9rem; color: #bbb; font-size: .85rem; font-style: italic; }
+  .search-results { list-style: none; margin: 0; padding: 0; }
+  .search-results li { border-bottom: 1px solid #333; }
+  .search-results li:last-child { border-bottom: 0; }
+  .search-results button {
+    display: block; width: 100%; text-align: left; background: transparent;
+    color: #eee; border: 0; padding: .55rem .9rem; cursor: pointer;
+    font-size: .84rem; line-height: 1.4; border-radius: 0;
+  }
+  .search-results button:hover { background: #2d2d2d; }
+  .search-results .page { color: #88c; font-weight: 600; display: block; margin-bottom: .15rem; font-size: .78rem; }
+  .search-results .snippet { color: #ddd; display: block; word-break: break-word; }
+  .viewer { flex: 1 1 auto; overflow: auto; padding: 1rem; display: flex; justify-content: center; align-items: flex-start; background: #222; }
+  .page-wrap { box-shadow: 0 4px 20px rgba(0,0,0,.55); background: #fff; max-width: 100%; line-height: 0; position: relative; }
+  .page-wrap img { display: block; max-width: 100%; height: auto; -webkit-user-drag: none; user-select: none; -webkit-user-select: none; pointer-events: none; }
+  .spinner { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #666; font-size: .85rem; background: rgba(255,255,255,.6); }
+  #msg { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: 560px; padding: 1.25rem 1.5rem; background: #332a1a; border: 1px solid #aa7; border-radius: 8px; line-height: 1.5; font-size: .95rem; }
+</style>
+</head>
+<body oncontextmenu="return false;">
+<div class="bar">
+  <button id="prev" disabled>◀ Prev</button>
+  <button id="next" disabled>Next ▶</button>
+  <span class="pager" id="pager">—</span>
+  <button id="zoom-out" disabled>−</button>
+  <button id="zoom-in" disabled>+</button>
+  <span class="spacer"></span>
+  <!-- v0.4.1 — in-page search. Submit fetches /pdf-search; results open
+       the floating panel below. -->
+  <form class="search-form" id="search-form" autocomplete="off">
+    <input id="search-q" type="search" placeholder="Find in document" aria-label="Search in document" minlength="2" maxlength="200" disabled>
+    <button type="submit" id="search-submit" disabled>Find</button>
+  </form>
+  <div class="search-panel" id="search-panel" role="dialog" aria-label="Search results">
+    <div class="search-status" id="search-status" hidden></div>
+    <ul class="search-results" id="search-results"></ul>
+  </div>
+</div>
+<div class="viewer"><div id="page-wrap" class="page-wrap" style="display:none"><img id="page-img" alt="Document page"/><div id="spinner" class="spinner" hidden>Loading…</div></div></div>
+<div id="msg" hidden></div>
+<script>
+(function () {
+  var qp = new URLSearchParams(location.search);
+  var id   = qp.get('id');
+  var slug = qp.get('slug') || '';
+  var msgEl = document.getElementById('msg');
+  var pageWrap = document.getElementById('page-wrap');
+  var img = document.getElementById('page-img');
+  var spinner = document.getElementById('spinner');
+  var pagerEl = document.getElementById('pager');
+  var btnPrev = document.getElementById('prev');
+  var btnNext = document.getElementById('next');
+  var btnZoomIn = document.getElementById('zoom-in');
+  var btnZoomOut = document.getElementById('zoom-out');
+  // v0.4.1 — search DOM refs.
+  var searchForm = document.getElementById('search-form');
+  var searchInput = document.getElementById('search-q');
+  var searchSubmit = document.getElementById('search-submit');
+  var searchPanel = document.getElementById('search-panel');
+  var searchStatus = document.getElementById('search-status');
+  var searchResults = document.getElementById('search-results');
+
+  function fail(m) {
+    msgEl.hidden = false;
+    msgEl.textContent = m;
+    console.error('[ff-viewer]', m);
+  }
+  if (!id)   return fail('Missing id in URL.');
+  if (!slug) return fail('Missing slug in URL.');
+
+  var state = { token: null, sid: null, pages: 0, page: 1, widthPct: 100 };
+
+  // v0.0.78 — viewer-event beacons. Page dwell timer rolls over on every
+  // page change; pdf_view_finished is sent on pagehide. We use sendBeacon
+  // for the unload event so the post survives navigation, falling back to
+  // fetch(...) with keepalive when sendBeacon isn't available.
+  var dwell = { page: 0, startedAt: 0 };
+  function postEvent(payload) {
+    if (!state.token) return;
+    var url = '/sites/' + encodeURIComponent(slug) + '/documents/' + encodeURIComponent(id) + '/event';
+    var body = JSON.stringify(Object.assign({ t: state.token }, payload));
+    try {
+      if (navigator.sendBeacon) {
+        var blob = new Blob([body], { type: 'application/json' });
+        if (navigator.sendBeacon(url, blob)) return;
+      }
+    } catch (_) { /* fall through */ }
+    fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: body,
+      keepalive: true,
+      credentials: 'same-origin',
+    }).catch(function () { /* swallow — telemetry is best-effort */ });
+  }
+  function flushDwell() {
+    if (!dwell.page || !dwell.startedAt) return;
+    var ms = Date.now() - dwell.startedAt;
+    if (ms < 250) { dwell.page = 0; dwell.startedAt = 0; return; }  // ignore flicker
+    postEvent({ type: 'pdf_page_dwell', page: dwell.page, dwell_ms: ms });
+    dwell.page = 0;
+    dwell.startedAt = 0;
+  }
+  function startDwell(page) {
+    flushDwell();
+    dwell.page = page;
+    dwell.startedAt = Date.now();
+  }
+  // Send pdf_view_finished on tab close / navigation. pagehide is the
+  // event that fires reliably on mobile + bfcache; beforeunload doesn't
+  // on iOS Safari.
+  window.addEventListener('pagehide', function () {
+    flushDwell();
+    postEvent({ type: 'pdf_view_finished' });
+  });
+
+  function show() {
+    pageWrap.style.display = 'inline-block';
+    pageWrap.style.width = state.widthPct + '%';
+    spinner.hidden = false;
+    var url = '/pdf-page?slug=' + encodeURIComponent(slug)
+            + '&id=' + encodeURIComponent(id)
+            + '&t='  + encodeURIComponent(state.token)
+            + '&sid=' + encodeURIComponent(state.sid)
+            + '&p='  + encodeURIComponent(state.page);
+    var tmp = new Image();
+    tmp.onload = function () { img.src = url; spinner.hidden = true; };
+    tmp.onerror = function () { spinner.hidden = true; fail('Failed to load page ' + state.page + '.'); };
+    tmp.src = url;
+    pagerEl.textContent = state.page + ' / ' + state.pages;
+    btnPrev.disabled = state.page <= 1;
+    btnNext.disabled = state.page >= state.pages;
+    btnZoomIn.disabled = false;
+    btnZoomOut.disabled = false;
+  }
+
+  btnPrev.onclick   = function () { if (state.page > 1)             { state.page--; show(); startDwell(state.page); } };
+  btnNext.onclick   = function () { if (state.page < state.pages)   { state.page++; show(); startDwell(state.page); } };
+  btnZoomIn.onclick = function () { state.widthPct = Math.min(200, state.widthPct * 1.2); show(); };
+  btnZoomOut.onclick= function () { state.widthPct = Math.max(40,  state.widthPct / 1.2); show(); };
+
+  document.addEventListener('keydown', function (e) {
+    if ((e.ctrlKey || e.metaKey) && ['s', 'p', 'c'].indexOf(e.key) !== -1) e.preventDefault();
+    // Don't swallow arrow keys when the search input has focus.
+    var inSearch = document.activeElement === searchInput;
+    if (!inSearch && e.key === 'ArrowLeft')  btnPrev.click();
+    if (!inSearch && e.key === 'ArrowRight') btnNext.click();
+    if (e.key === 'Escape') closeSearchPanel();
+  });
+
+  // ---- v0.4.1 PDF search ------------------------------------------------
+  // Submits the current query to /pdf-search, renders each hit as a
+  // clickable result that jumps to the page + closes the panel. All error
+  // states surface as inline status text — no alerts, no console noise.
+
+  function openSearchPanel() { searchPanel.classList.add('open'); }
+  function closeSearchPanel() { searchPanel.classList.remove('open'); }
+
+  function setStatus(text) {
+    searchStatus.hidden = !text;
+    searchStatus.textContent = text || '';
+  }
+
+  function clearResults() {
+    while (searchResults.firstChild) searchResults.removeChild(searchResults.firstChild);
+  }
+
+  function renderResults(matches) {
+    clearResults();
+    if (!matches || matches.length === 0) {
+      setStatus('No matches.');
+      return;
+    }
+    setStatus('');
+    for (var i = 0; i < matches.length; i++) {
+      (function (m) {
+        var li = document.createElement('li');
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        var pageEl = document.createElement('span');
+        pageEl.className = 'page';
+        pageEl.textContent = 'Page ' + m.page;
+        var snipEl = document.createElement('span');
+        snipEl.className = 'snippet';
+        snipEl.textContent = m.snippet || '';
+        btn.appendChild(pageEl);
+        btn.appendChild(snipEl);
+        btn.onclick = function () {
+          if (m.page >= 1 && m.page <= state.pages) {
+            state.page = m.page;
+            show();
+            startDwell(state.page);
+          }
+          closeSearchPanel();
+        };
+        li.appendChild(btn);
+        searchResults.appendChild(li);
+      })(matches[i]);
+    }
+  }
+
+  searchForm.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var q = (searchInput.value || '').trim();
+    if (q.length < 2) {
+      openSearchPanel();
+      clearResults();
+      setStatus('Enter at least 2 characters.');
+      return;
+    }
+    if (!state.token) {
+      openSearchPanel();
+      clearResults();
+      setStatus('Viewer not ready yet.');
+      return;
+    }
+    openSearchPanel();
+    clearResults();
+    setStatus('Searching…');
+    var url = '/pdf-search?slug=' + encodeURIComponent(slug)
+            + '&id=' + encodeURIComponent(id)
+            + '&t='  + encodeURIComponent(state.token)
+            + '&sid=' + encodeURIComponent(state.sid)
+            + '&q='  + encodeURIComponent(q);
+    fetch(url, { credentials: 'same-origin', headers: { 'accept': 'application/json' } })
+      .then(function (r) {
+        if (!r.ok) throw new Error('search failed (' + r.status + ')');
+        return r.json();
+      })
+      .then(function (body) {
+        renderResults((body && body.matches) || []);
+      })
+      .catch(function (err) {
+        clearResults();
+        setStatus(String(err && err.message || err));
+      });
+  });
+
+  // Dismiss the results panel on outside click so it doesn't linger when
+  // the user moves on. Input + submit clicks are anchored inside the
+  // toolbar and explicitly excluded.
+  document.addEventListener('click', function (e) {
+    if (!searchPanel.classList.contains('open')) return;
+    var t = e.target;
+    if (searchPanel.contains(t) || searchForm.contains(t)) return;
+    closeSearchPanel();
+  });
+
+  var tokenUrl = '/sites/' + encodeURIComponent(slug) + '/documents/' + encodeURIComponent(id) + '/token?purpose=viewer';
+  fetch(tokenUrl, { credentials: 'same-origin', headers: { 'accept': 'application/json' } })
+    .then(function (r) {
+      if (!r.ok) throw new Error('Could not mint viewer token (' + r.status + ').');
+      return r.json();
+    })
+    .then(function (body) {
+      if (!body || !body.token) throw new Error('Token endpoint returned no token.');
+      if (!body.page_count) throw new Error('No page count returned (PDF may be unreadable).');
+      state.token = body.token;
+      state.sid = body.sid || '';
+      state.pages = body.page_count;
+      state.page = 1;
+      show();
+      // v0.4.1 — enable the search input once a viewer token is in hand.
+      searchInput.disabled = false;
+      searchSubmit.disabled = false;
+      // v0.0.78 — open the activity session.
+      postEvent({ type: 'pdf_view_started' });
+      startDwell(1);
+    })
+    .catch(function (e) { fail(String(e && e.message || e)); });
+})();
+</script>
+</body>
+</html>
