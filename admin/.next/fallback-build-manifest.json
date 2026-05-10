@@ -1,0 +1,13 @@
+{
+  "pages": {
+    "/_app": []
+  },
+  "devFiles": [],
+  "polyfillFiles": [],
+  "lowPriorityFiles": [
+    "static/GwOb6_eLvMsB_QO-wrEcK/_buildManifest.js",
+    "static/GwOb6_eLvMsB_QO-wrEcK/_ssgManifest.js",
+    "static/GwOb6_eLvMsB_QO-wrEcK/_clientMiddlewareManifest.js"
+  ],
+  "rootMainFiles": []
+}
