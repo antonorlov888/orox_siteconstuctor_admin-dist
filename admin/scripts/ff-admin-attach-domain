@@ -1,0 +1,236 @@
+#!/usr/bin/env bash
+# ff-admin-attach-domain — attach an FQDN to the admin control plane.
+#
+# Mirrors the host-side /usr/local/bin/ff-certbot pattern: a narrow
+# root-owned wrapper called via NOPASSWD sudo from the admin Next.js
+# process. Accepts only --domain <fqdn> with strict regex validation
+# so a compromised admin process can't pass arbitrary certbot args.
+#
+# Steps (in order, each idempotent):
+#   1. Update server_name in /etc/nginx/sites-available/ff-admin.conf
+#      to <fqdn>. The original install may have written `server_name _;`
+#      (self-signed default) or an older domain.
+#   2. nginx -t + reload (so server_name change is live before certbot).
+#   3. certbot --nginx -d <fqdn> --non-interactive --agree-tos
+#         -m $ADMIN_EMAIL --redirect.  Adds 443 + HSTS in place.
+#   4. Patch NEXTAUTH_URL in /opt/ff-admin/admin/.env to https://<fqdn>.
+#      NextAuth signs cookies against this URL; mismatch breaks login.
+#   5. systemctl restart ff-admin so the new NEXTAUTH_URL takes effect.
+#
+# Usage (from sudo): ff-admin-attach-domain --domain <fqdn>
+# Required env: ADMIN_EMAIL (preserved via sudoers env_keep).
+#
+# Exit codes:
+#   0  — done, admin reachable on https://<fqdn>
+#   2  — bad args / validation failure
+#   3  — nginx config write/reload failed
+#   4  — certbot failed (cert not issued; nginx still on prior state)
+#   5  — .env update failed
+#   6  — systemctl restart failed
+
+set -euo pipefail
+
+readonly NGINX_CONF=/etc/nginx/sites-available/ff-admin.conf
+readonly ENV_FILE=/opt/ff-admin/admin/.env
+readonly UNIT=ff-admin
+
+if [ "$#" -ne 2 ] || [ "$1" != "--domain" ]; then
+  echo "usage: ff-admin-attach-domain --domain <fqdn>" >&2
+  exit 2
+fi
+
+DOMAIN="$2"
+
+# Strict FQDN: same regex used by vms/ff-certbot. Length-bounded; no
+# leading dot; no localhost-style single-label hosts.
+if ! [[ "$DOMAIN" =~ ^(([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)\.)+[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]]; then
+  echo "ff-admin-attach-domain: invalid FQDN: $DOMAIN" >&2
+  exit 2
+fi
+if [ "${#DOMAIN}" -gt 253 ]; then
+  echo "ff-admin-attach-domain: FQDN too long" >&2
+  exit 2
+fi
+
+EMAIL="${ADMIN_EMAIL:-}"
+if [ -z "$EMAIL" ] || [ "$EMAIL" = "admin@example.com" ]; then
+  echo "ff-admin-attach-domain: ADMIN_EMAIL must be a real address (got: '${EMAIL:-empty}'). Set it in $ENV_FILE before invoking." >&2
+  exit 2
+fi
+if ! [[ "$EMAIL" =~ ^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$ ]]; then
+  echo "ff-admin-attach-domain: ADMIN_EMAIL is not a valid email: $EMAIL" >&2
+  exit 2
+fi
+
+if [ ! -f "$NGINX_CONF" ]; then
+  echo "ff-admin-attach-domain: $NGINX_CONF not found — admin may not be installed correctly" >&2
+  exit 3
+fi
+
+echo "[ff-admin-attach-domain] step 1/5: rewrite server_name -> $DOMAIN"
+# Replace the FIRST `server_name <whatever>;` line. Self-signed installs
+# have `server_name _;`; reattaches have an older FQDN. The regex is
+# permissive on the right side because we own this file (root-owned)
+# and it was written by install.sh.
+cp -a "$NGINX_CONF" "${NGINX_CONF}.bak.$(date -u +%Y%m%dT%H%M%SZ)"
+sed -i -E "0,/server_name [^;]+;/s|server_name [^;]+;|server_name $DOMAIN;|" "$NGINX_CONF"
+if ! grep -q "server_name $DOMAIN;" "$NGINX_CONF"; then
+  echo "ff-admin-attach-domain: failed to rewrite server_name in $NGINX_CONF" >&2
+  exit 3
+fi
+
+echo "[ff-admin-attach-domain] step 2/5: nginx -t + reload"
+if ! nginx -t 2>&1; then
+  echo "ff-admin-attach-domain: nginx config invalid after server_name rewrite" >&2
+  exit 3
+fi
+systemctl reload nginx
+
+echo "[ff-admin-attach-domain] step 3/5: certbot --nginx -d $DOMAIN -m $EMAIL"
+# certbot --nginx mutates the file in place: adds listen 443 ssl, ssl_*,
+# and a 301 redirect block. --redirect ensures HTTP->HTTPS is set up.
+if ! /usr/bin/certbot --nginx \
+  -d "$DOMAIN" \
+  --non-interactive \
+  --agree-tos \
+  -m "$EMAIL" \
+  --redirect; then
+  echo "ff-admin-attach-domain: certbot failed — see /var/log/letsencrypt/letsencrypt.log" >&2
+  exit 4
+fi
+
+# v0.0.95 — REWRITE the conf cleanly post-certbot.
+# certbot --nginx adds `listen 443 ssl` to whichever server block holds
+# the matching server_name. When upgrading from selfsigned mode, that
+# block is the HTTP-redirect block whose `location / { return 301
+# https://...; }` rule then serves on 443 too — producing an infinite
+# redirect loop on the FQDN. We replace the whole conf with a clean
+# letsencrypt-mode template that uses the cert paths certbot just
+# issued. Idempotent: re-running this script overwrites again.
+LIVE_DIR="/etc/letsencrypt/live/$DOMAIN"
+if [ -f "$LIVE_DIR/fullchain.pem" ] && [ -f "$LIVE_DIR/privkey.pem" ]; then
+  echo "[ff-admin-attach-domain] step 3.5/5: rewrite $NGINX_CONF cleanly"
+  cp -a "$NGINX_CONF" "${NGINX_CONF}.preheal.$(date -u +%Y%m%dT%H%M%SZ)"
+  cat > "$NGINX_CONF" <<NGINX
+# Managed by ff-admin-attach-domain. Letsencrypt mode for $DOMAIN.
+
+server {
+  listen 80;
+  listen [::]:80;
+  server_name $DOMAIN _;
+
+  location ^~ /.well-known/acme-challenge/ {
+    root /var/www/_acme;
+    default_type "text/plain";
+    try_files \$uri =404;
+  }
+  location = /api/github/webhook {
+    client_max_body_size 64k;
+    proxy_pass         http://127.0.0.1:3000;
+    proxy_set_header   Host              \$host;
+    proxy_set_header   X-Real-IP         \$remote_addr;
+    proxy_set_header   X-Forwarded-For   \$proxy_add_x_forwarded_for;
+    proxy_set_header   X-Forwarded-Proto https;
+    proxy_http_version 1.1;
+  }
+  location / { return 301 https://\$host\$request_uri; }
+}
+
+server {
+  listen 443 ssl http2 default_server;
+  listen [::]:443 ssl http2 default_server;
+  server_name $DOMAIN _;
+
+  ssl_certificate     $LIVE_DIR/fullchain.pem;
+  ssl_certificate_key $LIVE_DIR/privkey.pem;
+  include /etc/letsencrypt/options-ssl-nginx.conf;
+  ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
+
+  include /etc/nginx/snippets/ff-admin-security-headers.conf;
+  add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+
+  client_max_body_size 50M;
+  proxy_buffering off;
+  proxy_read_timeout 600s;
+  proxy_send_timeout 600s;
+
+  location = /api/github/webhook {
+    client_max_body_size 64k;
+    proxy_pass         http://127.0.0.1:3000;
+    proxy_set_header   Host              \$host;
+    proxy_set_header   X-Real-IP         \$remote_addr;
+    proxy_set_header   X-Forwarded-For   \$proxy_add_x_forwarded_for;
+    proxy_set_header   X-Forwarded-Proto \$scheme;
+    proxy_http_version 1.1;
+  }
+  location = /api/auth/callback/credentials {
+    limit_req zone=ff_admin burst=5 nodelay;
+    proxy_pass         http://127.0.0.1:3000;
+    proxy_set_header   Host              \$host;
+    proxy_set_header   X-Real-IP         \$remote_addr;
+    proxy_set_header   X-Forwarded-For   \$proxy_add_x_forwarded_for;
+    proxy_set_header   X-Forwarded-Proto \$scheme;
+    proxy_http_version 1.1;
+  }
+  location = /api/auth/2fa/verify {
+    limit_req zone=ff_admin burst=5 nodelay;
+    proxy_pass         http://127.0.0.1:3000;
+    proxy_set_header   Host              \$host;
+    proxy_set_header   X-Real-IP         \$remote_addr;
+    proxy_set_header   X-Forwarded-For   \$proxy_add_x_forwarded_for;
+    proxy_set_header   X-Forwarded-Proto \$scheme;
+    proxy_http_version 1.1;
+  }
+  location / {
+    limit_req zone=ff_admin burst=40 nodelay;
+    proxy_pass         http://127.0.0.1:3000;
+    proxy_set_header   Host              \$host;
+    proxy_set_header   X-Real-IP         \$remote_addr;
+    proxy_set_header   X-Forwarded-For   \$proxy_add_x_forwarded_for;
+    proxy_set_header   X-Forwarded-Proto \$scheme;
+    proxy_http_version 1.1;
+    proxy_set_header   Upgrade           \$http_upgrade;
+    proxy_set_header   Connection        "upgrade";
+  }
+}
+NGINX
+  if ! nginx -t 2>&1; then
+    echo "ff-admin-attach-domain: cleaned conf failed nginx -t — restoring backup" >&2
+    last_bak=$(ls -t "${NGINX_CONF}".preheal.* 2>/dev/null | head -1 || true)
+    [ -n "$last_bak" ] && cp -a "$last_bak" "$NGINX_CONF"
+    exit 3
+  fi
+  systemctl reload nginx
+fi
+
+echo "[ff-admin-attach-domain] step 4/5: patch NEXTAUTH_URL in $ENV_FILE"
+if [ ! -f "$ENV_FILE" ]; then
+  echo "ff-admin-attach-domain: $ENV_FILE missing" >&2
+  exit 5
+fi
+new_url="https://$DOMAIN"
+if grep -q '^NEXTAUTH_URL=' "$ENV_FILE"; then
+  # Use a delimiter that won't appear in a URL.
+  sed -i "s|^NEXTAUTH_URL=.*$|NEXTAUTH_URL=\"$new_url\"|" "$ENV_FILE"
+else
+  echo "NEXTAUTH_URL=\"$new_url\"" >> "$ENV_FILE"
+fi
+if ! grep -q "^NEXTAUTH_URL=\"$new_url\"$" "$ENV_FILE"; then
+  echo "ff-admin-attach-domain: NEXTAUTH_URL update did not take" >&2
+  exit 5
+fi
+
+echo "[ff-admin-attach-domain] step 5/5: systemctl restart $UNIT"
+if ! systemctl restart "$UNIT"; then
+  echo "ff-admin-attach-domain: systemctl restart $UNIT failed" >&2
+  exit 6
+fi
+sleep 1
+if ! systemctl is-active --quiet "$UNIT"; then
+  echo "ff-admin-attach-domain: $UNIT failed to reach is-active after restart" >&2
+  systemctl status "$UNIT" --no-pager 2>&1 | tail -20 >&2 || true
+  exit 6
+fi
+
+echo "[ff-admin-attach-domain] done. Admin now reachable at $new_url"
+exit 0
