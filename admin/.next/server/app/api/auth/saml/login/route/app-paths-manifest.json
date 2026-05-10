@@ -1,0 +1,3 @@
+{
+  "/api/auth/saml/login/route": "app/api/auth/saml/login/route.js"
+}
