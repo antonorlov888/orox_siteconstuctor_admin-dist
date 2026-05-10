@@ -1,0 +1,198 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
+
+/**
+ * v0.0.76 — Phase 1.4 per-site snapshot panel for the site editor.
+ *
+ * Shows the list of /var/sites/_backups/<slug>/<ts>.tar.gz on the host,
+ * with buttons to take a new snapshot or restore an existing one.
+ * Restore prompts a typed-confirmation just like DeleteSiteButton.
+ */
+
+interface Snapshot {
+  ts: string;
+  size: number;
+  created_at: string;
+  path: string;
+}
+
+function fmtSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function fmtTs(ts: string): string {
+  // ts: YYYYMMDDTHHMMSSZ — show as "2026-05-07 12:34:56 UTC".
+  const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/.exec(ts);
+  if (!m) return ts;
+  return `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}:${m[6]} UTC`;
+}
+
+export default function SnapshotsPanel({ hostId, slug }: { hostId: string; slug: string }) {
+  const router = useRouter();
+  const [snaps, setSnaps] = useState<Snapshot[] | null>(null);
+  const [retention, setRetention] = useState<number>(10);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [confirmTs, setConfirmTs] = useState<string | null>(null);
+  const [typed, setTyped] = useState('');
+  const [render, setRender] = useState<{ ok: boolean; stderr?: string } | null>(null);
+
+  async function refresh() {
+    setErr(null);
+    try {
+      const res = await fetch(
+        `/api/sites/${encodeURIComponent(hostId)}/${encodeURIComponent(slug)}/snapshots`,
+      );
+      const j = await res.json();
+      if (!res.ok) throw new Error(j.error ?? `HTTP ${res.status}`);
+      setSnaps(j.snapshots);
+      setRetention(j.retention ?? 10);
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  }
+
+  useEffect(() => {
+    void refresh();
+  }, [hostId, slug]);
+
+  async function take() {
+    setBusy(true); setErr(null); setRender(null);
+    try {
+      const res = await fetch(
+        `/api/sites/${encodeURIComponent(hostId)}/${encodeURIComponent(slug)}/snapshots`,
+        { method: 'POST' },
+      );
+      const j = await res.json();
+      if (!res.ok) throw new Error(j.error ?? `HTTP ${res.status}`);
+      await refresh();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function doRestore() {
+    if (!confirmTs || typed !== slug) return;
+    setBusy(true); setErr(null); setRender(null);
+    try {
+      const res = await fetch(
+        `/api/sites/${encodeURIComponent(hostId)}/${encodeURIComponent(slug)}/snapshots/${encodeURIComponent(confirmTs)}/restore`,
+        { method: 'POST' },
+      );
+      const j = await res.json();
+      if (!res.ok) throw new Error(j.error ?? `HTTP ${res.status}`);
+      setConfirmTs(null);
+      setTyped('');
+      setRender(j.render);
+      router.refresh();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="card" style={{ marginTop: 16 }}>
+      <div className="row">
+        <strong>Snapshots</strong>
+        <span className="dim small">retention: keep {retention} most recent</span>
+        <span className="spacer" />
+        <button type="button" className="btn small" onClick={() => void take()} disabled={busy}>
+          {busy && !confirmTs ? 'Snapshotting…' : '+ Snapshot now'}
+        </button>
+      </div>
+      <p className="small dim" style={{ marginTop: 4 }}>
+        A snapshot tars <code>/var/sites/{slug}/</code> (config + assets +
+        PDFs) into <code>/var/sites/_backups/{slug}/</code>. Snapshots stay
+        on the host — never sent to admin — preserving data sovereignty.
+      </p>
+
+      {err && <p className="error small">{err}</p>}
+      {render && !render.ok && (
+        <p className="error small">
+          Restore swapped files but renderer failed: {render.stderr?.slice(0, 300) ?? '(no stderr)'}
+        </p>
+      )}
+
+      {snaps == null ? (
+        <p className="dim small">Loading…</p>
+      ) : snaps.length === 0 ? (
+        <p className="dim small">No snapshots yet — click <strong>+ Snapshot now</strong>.</p>
+      ) : (
+        <table className="data" style={{ width: '100%', marginTop: 8 }}>
+          <thead>
+            <tr>
+              <th>When</th>
+              <th>Size</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {snaps.map((s) => (
+              <tr key={s.ts}>
+                <td className="small">{fmtTs(s.ts)}</td>
+                <td className="small">{fmtSize(s.size)}</td>
+                <td>
+                  <button
+                    type="button"
+                    className="btn small secondary"
+                    onClick={() => { setConfirmTs(s.ts); setTyped(''); setErr(null); }}
+                    disabled={busy}
+                  >
+                    Restore…
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
+      {confirmTs && (
+        <div
+          className="card"
+          style={{ marginTop: 8, borderLeft: '4px solid var(--warn)' }}
+        >
+          <p className="small">
+            Restoring snapshot <code>{fmtTs(confirmTs)}</code>. The current
+            site state will be preserved as <code>/var/sites/{slug}.prev/</code>.
+            Re-rendering will overwrite <code>/var/www/{slug}/</code>.
+          </p>
+          <label>
+            <span>Type the slug &quot;{slug}&quot; to confirm</span>
+            <input
+              className="input" value={typed}
+              onChange={(e) => setTyped(e.target.value)}
+              placeholder={slug} autoComplete="off" spellCheck={false}
+              disabled={busy}
+            />
+          </label>
+          <div className="row" style={{ marginTop: 8 }}>
+            <span className="spacer" />
+            <button
+              type="button" className="btn small secondary"
+              onClick={() => { setConfirmTs(null); setTyped(''); }}
+              disabled={busy}
+            >
+              Cancel
+            </button>
+            <button
+              type="button" className="btn small danger"
+              onClick={() => void doRestore()}
+              disabled={busy || typed !== slug}
+            >
+              {busy ? 'Restoring…' : 'Restore'}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
