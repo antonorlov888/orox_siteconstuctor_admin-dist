@@ -1,0 +1,3 @@
+{
+  "/api/auth/2fa/step-up/route": "app/api/auth/2fa/step-up/route.js"
+}

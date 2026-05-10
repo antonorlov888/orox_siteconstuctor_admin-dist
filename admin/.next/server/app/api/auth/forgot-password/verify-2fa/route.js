@@ -1,0 +1,12 @@
+var R=require("../../../../../chunks/[turbopack]_runtime.js")("server/app/api/auth/forgot-password/verify-2fa/route.js")
+R.c("server/chunks/[root-of-the-server]__02e2gfd._.js")
+R.c("server/chunks/src_lib_00012l~._.js")
+R.c("server/chunks/node_modules_13f46i7._.js")
+R.c("server/chunks/node_modules_next_11synfn._.js")
+R.c("server/chunks/_0.2fuxe._.js")
+R.c("server/chunks/[root-of-the-server]__13~sq24._.js")
+R.c("server/chunks/_00w_-x0._.js")
+R.c("server/chunks/node_modules_zod_v3_external_0_2gmko.js")
+R.c("server/chunks/0zjb_server_app_api_auth_forgot-password_verify-2fa_route_actions_0dwl8~4.js")
+R.m(39833)
+module.exports=R.m(39833).exports

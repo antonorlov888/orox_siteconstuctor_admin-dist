@@ -1,0 +1,18 @@
+[Unit]
+# Stage 1: nightly 03:00 UTC forced-window run. The 60s cadence of
+# ff-admin-update.timer honours the idle gate (no update while sessions
+# are active); this timer fires once per day no matter what so long-lived
+# admin sessions can't indefinitely block an update rollout.
+Description=SPV Admin nightly forced-window update
+
+[Timer]
+OnCalendar=*-*-* 03:00:00 UTC
+# Persistent=true means that if the VM was off at 03:00 UTC we'll run as
+# soon as the VM is back. That's the correct behaviour for "did we miss
+# the nightly window?".
+Persistent=true
+AccuracySec=1m
+Unit=ff-admin-poll.service
+
+[Install]
+WantedBy=timers.target
