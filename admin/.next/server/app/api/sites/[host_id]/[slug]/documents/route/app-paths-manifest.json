@@ -1,0 +1,3 @@
+{
+  "/api/sites/[host_id]/[slug]/documents/route": "app/api/sites/[host_id]/[slug]/documents/route.js"
+}

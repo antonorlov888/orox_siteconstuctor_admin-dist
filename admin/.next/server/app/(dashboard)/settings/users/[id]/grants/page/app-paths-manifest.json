@@ -1,0 +1,3 @@
+{
+  "/(dashboard)/settings/users/[id]/grants/page": "app/(dashboard)/settings/users/[id]/grants/page.js"
+}
