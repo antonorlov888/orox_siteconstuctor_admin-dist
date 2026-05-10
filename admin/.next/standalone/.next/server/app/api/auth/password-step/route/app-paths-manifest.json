@@ -1,0 +1,3 @@
+{
+  "/api/auth/password-step/route": "app/api/auth/password-step/route.js"
+}
