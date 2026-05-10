@@ -1,0 +1,3 @@
+{
+  "/api/hosts/[id]/fail2ban/route": "app/api/hosts/[id]/fail2ban/route.js"
+}
