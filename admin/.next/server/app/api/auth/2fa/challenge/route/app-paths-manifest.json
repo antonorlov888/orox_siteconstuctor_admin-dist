@@ -1,0 +1,3 @@
+{
+  "/api/auth/2fa/challenge/route": "app/api/auth/2fa/challenge/route.js"
+}

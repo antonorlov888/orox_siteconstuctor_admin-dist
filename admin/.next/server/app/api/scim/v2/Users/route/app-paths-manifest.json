@@ -1,0 +1,3 @@
+{
+  "/api/scim/v2/Users/route": "app/api/scim/v2/Users/route.js"
+}
