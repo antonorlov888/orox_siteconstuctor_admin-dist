@@ -1,0 +1,15 @@
+[Unit]
+# v0.0.116 — fires the auto-snapshot driver once a day at 03:30 UTC.
+# Persistent=true so a host that was off at the trigger time runs the
+# job at next boot (we only get one chance per day for monthly /
+# quarterly slots; missing one is awkward but recoverable on the
+# operator's next manual snapshot).
+Description=SPV per-site auto-snapshot daily timer
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+Persistent=true
+Unit=ff-host-snapshot.service
+
+[Install]
+WantedBy=timers.target

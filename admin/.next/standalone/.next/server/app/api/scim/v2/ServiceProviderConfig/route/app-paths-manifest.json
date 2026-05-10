@@ -1,0 +1,3 @@
+{
+  "/api/scim/v2/ServiceProviderConfig/route": "app/api/scim/v2/ServiceProviderConfig/route.js"
+}
