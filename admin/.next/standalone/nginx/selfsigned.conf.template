@@ -1,0 +1,108 @@
+# Stage 2 (v0.2.0) — self-signed HTTPS for the admin control plane when no
+# domain is available (IP-only install). Placeholders: {{NEXT_PORT}}.
+#
+# install.sh renders this into /etc/nginx/sites-available/ff-admin.conf and
+# drops a self-signed certificate into /etc/ff-admin/tls/{cert.pem,key.pem}.
+# HTTP on port 80 redirects to HTTPS on 443.
+#
+# NOTE: self-signed certs produce a browser warning. Operators get a working
+# HTTPS-only admin path out of the box — upgrading to a real cert via
+# `install.sh --upgrade-tls --domain <fqdn>` rewrites this file with the
+# certbot-managed block without wiping /opt/ff-admin/.installed.
+
+server {
+  listen 80 default_server;
+  listen [::]:80 default_server;
+  server_name _;
+
+  # Stage 1 exception: GitHub webhooks MUST reach /api/github/webhook even
+  # before HTTPS flips on (GH can't follow redirects with signed bodies).
+  location = /api/github/webhook {
+    client_max_body_size 64k;
+    proxy_pass         http://127.0.0.1:{{NEXT_PORT}};
+    proxy_set_header   Host              $host;
+    proxy_set_header   X-Real-IP         $remote_addr;
+    proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
+    proxy_set_header   X-Forwarded-Proto https;
+    proxy_http_version 1.1;
+  }
+
+  # ACME HTTP-01 passthrough for a future `--upgrade-tls --domain` run.
+  location ^~ /.well-known/acme-challenge/ {
+    root /var/www/_acme;
+    default_type "text/plain";
+    try_files $uri =404;
+  }
+
+  # Everything else → HTTPS.
+  location / {
+    return 301 https://$host$request_uri;
+  }
+}
+
+server {
+  # Legacy `listen 443 ssl http2;` kept for nginx 1.24 (Ubuntu 24.04). The
+  # newer `http2 on;` directive was added in nginx 1.25 and errors out on
+  # 1.24 with "unknown directive". The legacy form still works on 1.25+
+  # with a deprecation warning.
+  listen 443 ssl http2 default_server;
+  listen [::]:443 ssl http2 default_server;
+  server_name _;
+
+  ssl_certificate     /etc/ff-admin/tls/cert.pem;
+  ssl_certificate_key /etc/ff-admin/tls/key.pem;
+  ssl_protocols       TLSv1.2 TLSv1.3;
+  ssl_ciphers         HIGH:!aNULL:!MD5;
+  ssl_prefer_server_ciphers on;
+
+  include /etc/nginx/snippets/ff-admin-security-headers.conf;
+
+  client_max_body_size 50M;
+  proxy_buffering off;
+  proxy_read_timeout 600s;
+  proxy_send_timeout 600s;
+
+  # Stage 1: cap GitHub webhook body size on this public route.
+  location = /api/github/webhook {
+    client_max_body_size 64k;
+    proxy_pass         http://127.0.0.1:{{NEXT_PORT}};
+    proxy_set_header   Host              $host;
+    proxy_set_header   X-Real-IP         $remote_addr;
+    proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
+    proxy_set_header   X-Forwarded-Proto $scheme;
+    proxy_http_version 1.1;
+  }
+
+  # Tighter burst for credential endpoints (fail2ban-adjacent).
+  location = /api/auth/callback/credentials {
+    limit_req zone=ff_admin burst=5 nodelay;
+    proxy_pass         http://127.0.0.1:{{NEXT_PORT}};
+    proxy_set_header   Host              $host;
+    proxy_set_header   X-Real-IP         $remote_addr;
+    proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
+    proxy_set_header   X-Forwarded-Proto $scheme;
+    proxy_http_version 1.1;
+  }
+
+  location = /api/auth/2fa/verify {
+    limit_req zone=ff_admin burst=5 nodelay;
+    proxy_pass         http://127.0.0.1:{{NEXT_PORT}};
+    proxy_set_header   Host              $host;
+    proxy_set_header   X-Real-IP         $remote_addr;
+    proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
+    proxy_set_header   X-Forwarded-Proto $scheme;
+    proxy_http_version 1.1;
+  }
+
+  location / {
+    limit_req zone=ff_admin burst=40 nodelay;
+    proxy_pass         http://127.0.0.1:{{NEXT_PORT}};
+    proxy_set_header   Host              $host;
+    proxy_set_header   X-Real-IP         $remote_addr;
+    proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
+    proxy_set_header   X-Forwarded-Proto $scheme;
+    proxy_http_version 1.1;
+    proxy_set_header   Upgrade           $http_upgrade;
+    proxy_set_header   Connection        "upgrade";
+  }
+}
