@@ -1,0 +1,15 @@
+[Unit]
+Description=FF host: run certbot expiry probe daily
+
+[Timer]
+# First fire 10 minutes after boot so a freshly-bootstrapped host populates
+# /var/lib/ff-host/cert_expiry.json before the first capabilities poll from
+# admin. Then once per day, with a random spread so a fleet of hosts does
+# not stampede certbot caching at exactly the same time.
+OnBootSec=10min
+OnCalendar=daily
+RandomizedDelaySec=2h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

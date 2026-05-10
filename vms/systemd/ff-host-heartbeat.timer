@@ -1,0 +1,15 @@
+[Unit]
+Description=Daily license-presence beacon for WECO host VMs
+Documentation=https://weco.nexaxt.com/security#outbound-calls
+
+[Timer]
+# Fire ~15 minutes after boot so a freshly-bootstrapped VM checks in promptly,
+# then once per day at a randomised offset to spread load on the receiver.
+OnBootSec=15min
+OnCalendar=daily
+RandomizedDelaySec=2h
+Persistent=true
+Unit=ff-host-heartbeat.service
+
+[Install]
+WantedBy=timers.target

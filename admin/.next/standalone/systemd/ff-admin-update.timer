@@ -1,0 +1,20 @@
+[Unit]
+# Stage 1: trigger the auto-update worker every FF_POLL_INTERVAL_SECONDS.
+# Default cadence: 60s. install.sh rewrites OnUnitActiveSec to read from
+# /etc/default/ff-admin-update when the operator sets FF_POLL_INTERVAL_SECONDS
+# in admin/.env — but 60s is the blueprint baseline and the only cadence
+# the "webhook → runner" latency budget was sized for.
+Description=Run SPV Admin auto-update worker every 60s
+
+[Timer]
+# First invocation 60s after boot, then every 60s while the system is up.
+OnBootSec=60s
+OnUnitActiveSec=60s
+AccuracySec=5s
+# The timer survives `systemctl stop ff-admin-update.service` — we still
+# want it to retry on the next tick if a single run failed.
+Persistent=false
+Unit=ff-admin-update.service
+
+[Install]
+WantedBy=timers.target
