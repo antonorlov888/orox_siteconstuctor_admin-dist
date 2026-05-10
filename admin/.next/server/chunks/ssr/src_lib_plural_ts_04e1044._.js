@@ -1,0 +1,3 @@
+module.exports=[82934,a=>{"use strict";a.s(["formatUptime",0,function(a,b){let c=(a,b)=>a.replace("{n}",String(b));if(a<60)return c(b.second,a);let d=Math.floor(a/86400),e=Math.floor(a%86400/3600),f=Math.floor(a%3600/60);return d>0?`${c(b.day,d)} ${c(b.hour,e)}`:e>0?`${c(b.hour,e)} ${c(b.minute,f)}`:c(b.minute,f)},"pickPlural",0,function(a,b,c="en"){return b[function(a,b){if("ru"===b){let b=a%10,c=a%100;return 1===b&&11!==c?"one":b>=2&&b<=4&&(c<10||c>=20)?"few":"many"}return 1===a?"one":"many"}(a,c)]}])}];
+
+//# sourceMappingURL=src_lib_plural_ts_04e1044._.js.map
