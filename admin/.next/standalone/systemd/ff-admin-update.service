@@ -1,0 +1,39 @@
+[Unit]
+# Stage 1: auto-update worker (one-shot, triggered by ff-admin-update.timer
+# every FF_POLL_INTERVAL_SECONDS). Picks the oldest queued UpdateRun and
+# drives it through git checkout -> migrate -> build -> restart -> host
+# rollout. See admin/scripts/update-runner.sh for the entrypoint.
+#
+# The poll-fallback script (ff-admin-poll.service) runs on a separate timer
+# and only ENQUEUES work into the same UpdateRun table — this unit is the
+# only thing that actually applies updates, so we never race.
+Description=SPV Admin auto-update worker
+After=network-online.target postgresql.service ff-admin.service
+Wants=network-online.target
+# Don't retrigger while the previous run is still going. Type=oneshot +
+# RemainAfterExit=no means systemd tracks a single active invocation.
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+# APP_DIR default matches install.sh.
+Environment=FF_ADMIN_APP_DIR=/opt/ff-admin/admin
+Environment=FF_ADMIN_REPO_DIR=/opt/ff-admin
+Environment=FF_ADMIN_STATE_DIR=/var/lib/ff-admin
+Environment=FF_ADMIN_SERVICE_NAME=ff-admin
+Environment=FF_ADMIN_HEALTH_URL=http://127.0.0.1:3000/api/healthz
+# v0.0.62 — invoke via /bin/bash explicitly. Earlier releases relied on
+# the +x bit on update-runner.sh, but git committed the file at 0644 and
+# the customer-facing tarball preserved that mode → systemd refused to
+# exec with status=203/EXEC every minute, and the manual "Run update now"
+# button surfaced this as "Could not start ff-admin-update.service".
+# Keeping bash here makes the unit robust against any future mode loss.
+ExecStart=/bin/bash /opt/ff-admin/admin/scripts/update-runner.sh
+# Don't let a runaway build hang forever — 20min is generous.
+TimeoutStartSec=1200
+# The worker writes its own exit state to Postgres; no need to retry.
+Restart=no
+
+[Install]
+WantedBy=multi-user.target

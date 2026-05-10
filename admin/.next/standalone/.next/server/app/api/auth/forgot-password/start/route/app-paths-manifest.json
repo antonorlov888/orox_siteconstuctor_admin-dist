@@ -1,0 +1,3 @@
+{
+  "/api/auth/forgot-password/start/route": "app/api/auth/forgot-password/start/route.js"
+}
