@@ -1,0 +1,23 @@
+[Unit]
+# v0.0.116 — daily auto-snapshot driver. Decides which retention slot
+# (weekly / monthly / quarterly) fires today, then POSTs to host-api's
+# /sites/<slug>/snapshots/auto endpoint per (site, slot) pair. host-api
+# enforces 3-archive retention per slot, oldest pruned.
+Description=SPV per-site auto-snapshot (weekly / monthly / quarterly)
+After=ff-host-api.service
+Wants=ff-host-api.service
+
+[Service]
+Type=oneshot
+# Runs as ff-host so it can read /etc/ff-host/bearer (mode 0400).
+User=ff-host
+Group=ff-host
+ExecStart=/bin/bash /opt/ff-host-src/vms/host-api/scripts/auto-snapshot.sh
+
+# Snapshots can take a while on a big site (tar over 100s of MB of
+# documents), so a generous timeout. Soft-killed on hit; the next
+# day's run will recover.
+TimeoutStartSec=3600
+
+[Install]
+WantedBy=multi-user.target
